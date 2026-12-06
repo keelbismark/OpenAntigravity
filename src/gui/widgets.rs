@@ -126,6 +126,29 @@ pub fn section_header(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// Application identity with a display title and a separate metadata column.
+pub fn identity_header(ui: &mut egui::Ui, version: &str, mode: &str, tooltip: &str) {
+    ui.label(
+        egui::RichText::new("ЦЕНТР ПОДКЛЮЧЕНИЯ")
+            .size(10.0)
+            .color(theme::MUTED),
+    );
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("Open Antigravity")
+                .font(theme::title_font(28.0))
+                .color(theme::TEXT),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(version).size(11.5).color(theme::ACCENT));
+                ui.label(egui::RichText::new(mode).size(10.5).color(theme::MUTED))
+                    .on_hover_text(tooltip);
+            });
+        });
+    });
+}
+
 /// Unified vector icons — renders consistently across OSes without emojis or tofu squares.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Icon {
@@ -419,13 +442,13 @@ pub fn profile_pill(
         let active_t = theme::ease(ui.ctx(), resp.id.with("pill_a"), is_selected, 0.15);
 
         let unselected_fill = lerp_color(theme::SUNKEN, theme::ACCENT_SUBTLE, hover_t);
-        let fill = lerp_color(unselected_fill, egui::Color32::WHITE, active_t);
+        let fill = lerp_color(unselected_fill, theme::ACCENT, active_t);
 
         let unselected_stroke = lerp_color(theme::LINE, theme::LINE.gamma_multiply(1.4), hover_t);
-        let stroke_col = lerp_color(unselected_stroke, egui::Color32::WHITE, active_t);
+        let stroke_col = lerp_color(unselected_stroke, theme::ACCENT, active_t);
 
         let unselected_text = lerp_color(theme::TEXT, egui::Color32::WHITE, hover_t);
-        let text_col = lerp_color(unselected_text, egui::Color32::from_rgb(10, 10, 12), active_t);
+        let text_col = lerp_color(unselected_text, theme::BG, active_t);
 
         ui.painter().rect(
             rect,
@@ -458,14 +481,25 @@ pub fn site_tabs<T: PartialEq + Copy>(
     let tabs_id = ui.id().with("site_tabs_slider");
     let mut target_rect: Option<(f32, f32)> = None;
 
+    let available = ui.available_width();
+    let gap = 4.0;
+    let count = options.len().max(1) as f32;
+    let tab_width = ((available - gap * (count - 1.0)) / count).max(1.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 18.0;
+        ui.spacing_mut().item_spacing.x = gap;
         for (val, label) in options {
             let is_active = *val == *current;
             let font = egui::FontId::proportional(13.5);
-            let galley_meas = ui.painter().layout_no_wrap(label.to_string(), font.clone(), theme::MUTED);
-            let size = egui::vec2(galley_meas.size().x, 28.0);
+            let size = egui::vec2(tab_width, 36.0);
             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    true,
+                    is_active,
+                    *label,
+                )
+            });
 
             if resp.clicked() && !is_active {
                 *current = *val;
@@ -481,7 +515,7 @@ pub fn site_tabs<T: PartialEq + Copy>(
 
             if ui.is_rect_visible(rect) {
                 let painter = ui.painter();
-                let text_pos = egui::pos2(rect.left(), rect.top() + 4.0);
+                let text_pos = egui::pos2(rect.left() + 2.0, rect.top() + 8.0);
                 let unselected = lerp_color(theme::MUTED, egui::Color32::WHITE, hover_t);
                 let text_col = lerp_color(unselected, theme::TEXT, active_t);
                 let galley = painter.layout_no_wrap(label.to_string(), font, text_col);
@@ -495,17 +529,24 @@ pub fn site_tabs<T: PartialEq + Copy>(
     let (line_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 1.0), Sense::hover());
     let baseline_y = line_rect.top();
     ui.painter().line_segment(
-        [egui::pos2(line_rect.left(), baseline_y), egui::pos2(line_rect.right(), baseline_y)],
+        [
+            egui::pos2(line_rect.left(), baseline_y),
+            egui::pos2(line_rect.right(), baseline_y),
+        ],
         Stroke::new(1.0, theme::LINE),
     );
 
     // Smooth sliding active underline indicator
     if let Some((target_left, target_right)) = target_rect {
-        let left = ui.ctx().animate_value_with_time(tabs_id.with("slide_l"), target_left, 0.18);
-        let right = ui.ctx().animate_value_with_time(tabs_id.with("slide_r"), target_right, 0.18);
+        let left = ui
+            .ctx()
+            .animate_value_with_time(tabs_id.with("slide_l"), target_left, 0.18);
+        let right = ui
+            .ctx()
+            .animate_value_with_time(tabs_id.with("slide_r"), target_right, 0.18);
         ui.painter().line_segment(
             [egui::pos2(left, baseline_y), egui::pos2(right, baseline_y)],
-            Stroke::new(2.0, egui::Color32::WHITE),
+            Stroke::new(2.0, theme::ACCENT),
         );
     }
 
@@ -733,20 +774,16 @@ pub fn latency_chart(
 }
 
 /// The one filled button per screen — the action the user came to press.
-/// Styled like the website CTA (.btn-primary): bold black text on crisp white background.
+/// The primary action shares the website's sage accent.
 pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     let btn = egui::Button::new(
         egui::RichText::new(text)
-            .color(if enabled {
-                egui::Color32::from_rgb(0x0A, 0x0A, 0x0C)
-            } else {
-                theme::MUTED
-            })
+            .color(if enabled { theme::BG } else { theme::MUTED })
             .size(14.0)
             .strong(),
     )
     .fill(if enabled {
-        egui::Color32::WHITE
+        theme::ACCENT
     } else {
         theme::SUNKEN
     })
@@ -792,6 +829,80 @@ pub fn dot(ui: &mut egui::Ui, color: egui::Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_and_navigation_fit_and_every_tab_can_be_selected() {
+        for width in [480.0, 560.0] {
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let options = [
+                (0, "Обзор"),
+                (1, "Прокси"),
+                (2, "Диагностика"),
+                (3, "Журнал (400)"),
+            ];
+            let mut current = 0;
+            let mut nav_rect = egui::Rect::NOTHING;
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0));
+            let draw = |ui: &mut egui::Ui, current: &mut i32, nav_rect: &mut egui::Rect| {
+                let frame = egui::Frame::new().inner_margin(16);
+                frame.show(ui, |ui| {
+                    let available = ui.available_width();
+                    identity_header(ui, "v1.6.13", "Установленная", "Режим приложения");
+                    ui.add_space(10.0);
+                    *nav_rect = ui
+                        .scope(|ui| {
+                            site_tabs(ui, current, &options);
+                        })
+                        .response
+                        .rect;
+                    assert!(
+                        ui.min_rect().width() <= available + 1.0,
+                        "header or tabs overflow at {width}: {:?}",
+                        ui.min_rect(),
+                    );
+                });
+            };
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| draw(ui, &mut current, &mut nav_rect),
+            )
+            .drop_without_applying_deltas();
+            let tab_width = (nav_rect.width() - 12.0) / 4.0;
+            for expected in 0..4 {
+                let pos = egui::pos2(
+                    nav_rect.left() + expected as f32 * (tab_width + 4.0) + tab_width / 2.0,
+                    nav_rect.top() + 18.0,
+                );
+                for pressed in [true, false] {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            events: vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                            ..Default::default()
+                        },
+                        |ui| draw(ui, &mut current, &mut nav_rect),
+                    )
+                    .drop_without_applying_deltas();
+                }
+                assert_eq!(
+                    current, expected,
+                    "tab {expected} is unreachable at {width}"
+                );
+            }
+        }
+    }
 
     /// The press feedback is a 3% squeeze of the drawing only. The hit area is
     /// the caller's rect and stays put — otherwise a fast second click misses.

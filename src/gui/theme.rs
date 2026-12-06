@@ -1,45 +1,43 @@
 //! One place for every colour, radius and spacing the GUI uses.
 //!
-//! The design brief was "simple, buttons": one dark surface, one accent, and a
-//! green/red pair that only ever means on/off. Anything that needs a *fourth*
-//! colour is a sign the screen is doing too much.
+//! Shares the website's graphite, paper and sage palette. Accent identifies
+//! actions; success, warning and error colours are reserved for state.
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
-/// Window background — deep black (same as site --bg: #000000).
-pub const BG: Color32 = Color32::from_rgb(0x0A, 0x0A, 0x0C);
-/// A card: obsidian surface with subtle glow (site --card-bg).
-pub const CARD: Color32 = Color32::from_rgb(0x11, 0x11, 0x14);
-/// Card stroke: subtle outline (site --card-border).
-pub const CARD_BORDER: Color32 = Color32::from_rgb(0x22, 0x22, 0x27);
+/// Window background, shared with the project site.
+pub const BG: Color32 = Color32::from_rgb(0x10, 0x14, 0x12);
+/// Slightly raised surface for grouped controls.
+pub const CARD: Color32 = Color32::from_rgb(0x16, 0x1C, 0x18);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(0x34, 0x40, 0x39);
 /// A control inside a card (text field, inactive switch track, charts).
-pub const SUNKEN: Color32 = Color32::from_rgb(0x17, 0x17, 0x1B);
+pub const SUNKEN: Color32 = Color32::from_rgb(0x1C, 0x24, 0x1F);
 /// Hairline between rows and subtle borders.
-pub const LINE: Color32 = Color32::from_rgb(0x20, 0x20, 0x25);
+pub const LINE: Color32 = Color32::from_rgb(0x34, 0x40, 0x39);
 
-/// Primary text (crisp white).
-pub const TEXT: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
-/// Secondary text: descriptions, paths, hints (Slate-400).
-pub const MUTED: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+/// Warm paper text.
+pub const TEXT: Color32 = Color32::from_rgb(0xF1, 0xEF, 0xE6);
+/// Secondary text: descriptions, paths and hints.
+pub const MUTED: Color32 = Color32::from_rgb(0xA7, 0xB0, 0xA5);
 /// Very subtle text.
-pub const SUBTLE: Color32 = Color32::from_rgb(0x64, 0x74, 0x8B);
+pub const SUBTLE: Color32 = Color32::from_rgb(0x8E, 0x9C, 0x90);
 
-/// The accent (crisp White like site's primary CTA).
-pub const ACCENT: Color32 = Color32::WHITE;
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
-pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x27, 0x27, 0x2A);
+/// Sage accent for primary actions and selection.
+pub const ACCENT: Color32 = Color32::from_rgb(0xB4, 0xC9, 0xA7);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xCC, 0xDC, 0xC2);
+pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x2B, 0x38, 0x2E);
 
-/// "On / succeeded" (Emerald).
-pub const OK: Color32 = Color32::from_rgb(0x22, 0xC5, 0x5E);
+/// "On / succeeded": distinct from the action accent.
+pub const OK: Color32 = Color32::from_rgb(0x78, 0xC4, 0x99);
 #[allow(dead_code)]
 pub const OK_SUBTLE: Color32 = Color32::from_rgb(0x05, 0x2E, 0x16);
-/// "Needs attention" (Amber).
-pub const WARN: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
-/// "Off / failed" (Rose/Coral).
-pub const BAD: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
+/// "Needs attention".
+pub const WARN: Color32 = Color32::from_rgb(0xE4, 0xB7, 0x70);
+/// "Off / failed".
+pub const BAD: Color32 = Color32::from_rgb(0xE0, 0x88, 0x7F);
 
-pub const RADIUS: u8 = 12;
-pub const RADIUS_SMALL: u8 = 7;
+pub const RADIUS: u8 = 4;
+pub const RADIUS_SMALL: u8 = 3;
 pub const RADIUS_PILL: u8 = 99;
 
 /// The one easing curve for every state change in the window. `cubic_out`
@@ -57,15 +55,15 @@ pub fn ease(ctx: &egui::Context, id: egui::Id, target: bool, seconds: f32) -> f3
 
 /// Installs a clean system UI font when available.
 fn install_font(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
     #[cfg(target_os = "windows")]
     {
         let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
         let fonts_dir = std::path::Path::new(&dir).join("Fonts");
-        let candidates = ["seguisb.ttf", "segoeui.ttf"];
+        let candidates = ["segoeui.ttf", "seguisb.ttf"];
         for f in candidates {
             let path = fonts_dir.join(f);
             if let Ok(bytes) = std::fs::read(&path) {
-                let mut fonts = egui::FontDefinitions::default();
                 fonts.font_data.insert(
                     f.to_string(),
                     std::sync::Arc::new(egui::FontData::from_owned(bytes)),
@@ -91,8 +89,7 @@ fn install_font(ctx: &egui::Context) {
                     prop.insert(0, sym_file.to_string());
                 }
                 prop.insert(0, f.to_string());
-                ctx.set_fonts(fonts);
-                return;
+                break;
             }
         }
     }
@@ -107,8 +104,10 @@ fn install_font(ctx: &egui::Context) {
         for path_str in linux_candidates {
             let path = std::path::Path::new(path_str);
             if let Ok(bytes) = std::fs::read(path) {
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("custom");
-                let mut fonts = egui::FontDefinitions::default();
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("custom");
                 fonts.font_data.insert(
                     name.to_string(),
                     std::sync::Arc::new(egui::FontData::from_owned(bytes)),
@@ -118,11 +117,47 @@ fn install_font(ctx: &egui::Context) {
                     .entry(egui::FontFamily::Proportional)
                     .or_default()
                     .insert(0, name.to_string());
-                ctx.set_fonts(fonts);
-                return;
+                break;
             }
         }
     }
+
+    // A title family with proportional fallbacks, including Cyrillic and
+    // symbols. Nothing is downloaded or required on the user's machine.
+    let mut editorial = fonts.families[&egui::FontFamily::Proportional].clone();
+    #[cfg(target_os = "windows")]
+    let serif_paths = [std::path::PathBuf::from(
+        std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string()),
+    )
+    .join("Fonts")
+    .join("georgia.ttf")];
+    #[cfg(not(target_os = "windows"))]
+    let serif_paths = [
+        std::path::PathBuf::from(
+            "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+        ),
+        std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"),
+        std::path::PathBuf::from("/usr/share/fonts/TTF/DejaVuSerif.ttf"),
+    ];
+    for path in serif_paths {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "editorial".to_string(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            editorial.insert(0, "editorial".to_string());
+            break;
+        }
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("Editorial".into()), editorial);
+    ctx.set_fonts(fonts);
+}
+
+/// Display font for the application identity, never for dense control labels.
+pub fn title_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("Editorial".into()))
 }
 
 /// Applies the theme to a context. Called once at startup.
@@ -157,10 +192,7 @@ pub fn apply(ctx: &egui::Context) {
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.hovered.corner_radius = r;
 
-    // A pressed button must look different from a resting one: the primary CTA
-    // is white at rest, so an active fill of the same white gave no feedback at
-    // all. Use the slightly dimmed accent for the press (emil-design-eng:
-    // "buttons must feel responsive") and keep the stroke at full white.
+    // Pressed controls keep a distinct accent from the resting surface.
     visuals.widgets.active.bg_fill = ACCENT_HOVER;
     visuals.widgets.active.weak_bg_fill = ACCENT_HOVER;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
@@ -203,6 +235,31 @@ pub fn apply(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Secondary and state text must remain readable on both native surfaces.
+    #[test]
+    fn text_and_states_have_readable_contrast() {
+        fn luminance(color: Color32) -> f32 {
+            let linear = |channel: u8| {
+                let value = f32::from(channel) / 255.0;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+        }
+        for surface in [BG, CARD, SUNKEN] {
+            for foreground in [TEXT, MUTED, SUBTLE, OK, WARN, BAD, ACCENT] {
+                let ratio = (luminance(foreground) + 0.05) / (luminance(surface) + 0.05);
+                assert!(
+                    ratio >= 4.5,
+                    "{foreground:?} on {surface:?}: contrast {ratio}"
+                );
+            }
+        }
+    }
 
     /// Reduced motion is egui's own `animation_time == 0`. The window must keep
     /// the state (colour/opacity snap to the target) and drop only the movement.

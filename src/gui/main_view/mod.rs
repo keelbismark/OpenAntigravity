@@ -7,7 +7,7 @@ mod dialogs;
 pub use dialogs::{path_dialog, changelog_dialog};
 
 
-use eframe::egui::{self, CornerRadius, Sense, Stroke};
+use eframe::egui;
 use std::time::Duration;
 
 use super::status::{self, Tone};
@@ -52,77 +52,41 @@ pub fn view(app: &mut App, ui: &mut egui::Ui) {
 
 fn header(app: &mut App, ui: &mut egui::Ui) {
     app.update_banner(ui);
-
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Open Antigravity")
-                .size(17.0)
-                .strong()
-                .color(theme::TEXT),
-        );
-        ui.add_space(4.0);
-
-        // Version pill badge
-        let ver_text = format!("v{}", crate::update::current_version());
-        let font_id = egui::FontId::proportional(11.0);
-        let galley = ui.painter().layout_no_wrap(ver_text, font_id.clone(), theme::MUTED);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(galley.size().x + 10.0, 18.0), Sense::hover());
-        if ui.is_rect_visible(rect) {
-            let painter = ui.painter();
-            painter.rect(
-                rect,
-                CornerRadius::same(theme::RADIUS_SMALL),
-                theme::SUNKEN,
-                Stroke::new(1.0, theme::LINE),
-                egui::StrokeKind::Inside,
-            );
-            let text_pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
-            painter.galley(text_pos, galley, theme::MUTED);
+    let (mode, tooltip) = if crate::portable::enabled() {
+        (
+            "Портативная",
+            "Настройки и данные хранятся в папке data/ рядом с программой",
+        )
+    } else {
+        (
+            "Установленная",
+            "Настройки и данные хранятся в системном каталоге OpenAntigravity",
+        )
+    };
+    widgets::identity_header(
+        ui,
+        &format!("v{}", crate::update::current_version()),
+        mode,
+        tooltip,
+    );
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        if let Some(what) = &app.busy {
+            ui.add(egui::Spinner::new().size(12.0));
+            ui.label(egui::RichText::new(what).size(12.0).color(theme::MUTED));
+        } else if let Some(f) = cards::facts(app) {
+            let h = status::headline(&f);
+            let (accent, label) = match h.tone {
+                Tone::Ok => (theme::OK, "Подключено"),
+                Tone::Wait => (theme::ACCENT, "Готов к работе"),
+                Tone::Fixing => (theme::WARN, "Настройка"),
+                Tone::Action => (theme::BAD, "Внимание"),
+                Tone::Off => (theme::SUBTLE, "Отключено"),
+            };
+            widgets::badge(ui, label, accent);
         }
-
-        // Mode pill badge (Portable vs Installed)
-        let (mode_text, mode_tooltip) = if crate::portable::enabled() {
-            ("Портативная", "Портативный режим: настройки и данные хранятся в папке data/ рядом с программой")
-        } else {
-            ("Установленная", "Установленная версия: настройки и данные хранятся в системном каталоге (%LOCALAPPDATA%\\OpenAntigravity)")
-        };
-        let mode_galley = ui.painter().layout_no_wrap(mode_text.to_string(), font_id, theme::SUBTLE);
-        let (mode_rect, mode_resp) = ui.allocate_exact_size(egui::vec2(mode_galley.size().x + 10.0, 18.0), Sense::hover());
-        mode_resp.on_hover_text(mode_tooltip);
-        if ui.is_rect_visible(mode_rect) {
-            let painter = ui.painter();
-            painter.rect(
-                mode_rect,
-                CornerRadius::same(theme::RADIUS_SMALL),
-                theme::SUNKEN,
-                Stroke::new(1.0, theme::LINE),
-                egui::StrokeKind::Inside,
-            );
-            let text_pos = egui::pos2(mode_rect.center().x - mode_galley.size().x / 2.0, mode_rect.center().y - mode_galley.size().y / 2.0);
-            painter.galley(text_pos, mode_galley, theme::SUBTLE);
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(what) = &app.busy {
-                ui.label(egui::RichText::new(what).size(12.0).color(theme::MUTED));
-                ui.add(egui::Spinner::new().size(12.0));
-            } else if let Some(f) = cards::facts(app) {
-                let h = status::headline(&f);
-                let (accent, status_label) = match h.tone {
-                    Tone::Ok => (theme::OK, "Подключено"),
-                    Tone::Wait => (theme::ACCENT, "Готов к работе"),
-                    Tone::Fixing => (theme::WARN, "Настройка"),
-                    Tone::Action => (theme::BAD, "Внимание"),
-                    Tone::Off => (theme::SUBTLE, "Отключено"),
-                };
-                widgets::badge(ui, status_label, accent);
-            }
-        });
     });
-
-    ui.add_space(8.0);
-
-    // Site-style underline tab navigation
+    ui.add_space(10.0);
     let logs_label = format!("Журнал ({})", app.log.len());
     let options = [
         (Tab::Main, "Обзор"),

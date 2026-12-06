@@ -164,7 +164,7 @@ pub(super) fn hero_status_card(app: &mut App, ui: &mut egui::Ui) {
                 let active_t = theme::ease(ui.ctx(), ui.id().with("hero_act"), is_active, 0.22);
                 let emblem_bg = widgets::lerp_color(
                     theme::SUNKEN,
-                    egui::Color32::from_rgba_unmultiplied(34, 197, 94, 25),
+                    theme::OK.gamma_multiply(0.12),
                     active_t,
                 );
                 let emblem_color = widgets::lerp_color(theme::MUTED, theme::OK, active_t);
@@ -245,11 +245,11 @@ pub(super) fn hero_status_card(app: &mut App, ui: &mut egui::Ui) {
                     egui::RichText::new(action.label())
                         .size(14.0)
                         .strong()
-                        .color(egui::Color32::BLACK),
+                        .color(theme::BG),
                 )
-                .fill(egui::Color32::WHITE)
+                .fill(theme::ACCENT)
                 .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
-                .min_size(egui::vec2(btn_width, 38.0));
+                .min_size(egui::vec2(btn_width, 42.0));
 
                 if ui.add_enabled(!busy, btn).clicked() {
                     pressed_action = Some(action);
@@ -273,11 +273,11 @@ pub(super) fn hero_status_card(app: &mut App, ui: &mut egui::Ui) {
                     egui::RichText::new("Активировать")
                         .size(14.0)
                         .strong()
-                        .color(egui::Color32::BLACK),
+                        .color(theme::BG),
                 )
-                .fill(egui::Color32::WHITE)
+                .fill(theme::ACCENT)
                 .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
-                .min_size(egui::vec2(btn_width, 38.0));
+                .min_size(egui::vec2(btn_width, 42.0));
 
                 if ui.add_enabled(!busy, btn).clicked() {
                     pressed_action = Some(Action::EnableAll);
