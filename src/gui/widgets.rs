@@ -479,10 +479,13 @@ pub fn navigation_tabs<T: PartialEq + Copy>(
                     .color(if selected { theme::ACCENT } else { theme::MUTED }),
             )
             .selected(selected)
+            .truncate()
             .fill(if selected { theme::CARD } else { theme::BG })
             .stroke(if selected { Stroke::new(1.0, theme::LINE) } else { Stroke::NONE })
             .corner_radius(CornerRadius::same(theme::RADIUS_SMALL));
-            if ui.add_sized(egui::vec2(width, 32.0), button).clicked() && !selected {
+            if ui.add_sized(egui::vec2(width, 32.0), button)
+                .on_hover_text(*label)
+                .clicked() && !selected {
                 *current = *value;
                 changed = true;
             }
