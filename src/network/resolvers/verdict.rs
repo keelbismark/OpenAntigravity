@@ -153,6 +153,17 @@ pub(super) fn reachable(addr: IpAddr, budget: Duration, sni: Option<&str>) -> bo
 }
 
 pub(super) fn dead_addrs(addrs: &[IpAddr], fresh: bool, sni: Option<&str>) -> Vec<IpAddr> {
+    dead_addrs_with_probe(addrs, fresh, sni, reachable)
+}
+
+// Keep the cache policy testable without assuming how a network handles
+// TEST-NET addresses (some VPNs and proxies accept every TCP connection).
+pub(super) fn dead_addrs_with_probe<F>(
+    addrs: &[IpAddr], fresh: bool, sni: Option<&str>, probe: F,
+) -> Vec<IpAddr>
+where
+    F: Fn(IpAddr, Duration, Option<&str>) -> bool + Clone + Send + 'static,
+{
     let mut dead = Vec::new();
     let mut unknown = Vec::new();
     for a in addrs {
@@ -175,6 +186,7 @@ pub(super) fn dead_addrs(addrs: &[IpAddr], fresh: bool, sni: Option<&str>) -> Ve
     let (tx, rx) = mpsc::channel::<(IpAddr, bool)>();
     for a in &unknown {
         let tx = tx.clone();
+        let probe = probe.clone();
         let addr = *a;
         let sni = if crate::settings::verify_tls_enabled() {
             sni.map(|s| s.to_string())
@@ -182,7 +194,7 @@ pub(super) fn dead_addrs(addrs: &[IpAddr], fresh: bool, sni: Option<&str>) -> Ve
             None
         };
         thread::spawn(move || {
-            let ok = reachable(addr, budget, sni.as_deref());
+            let ok = probe(addr, budget, sni.as_deref());
             tx.send((addr, ok)).ok();
         });
     }

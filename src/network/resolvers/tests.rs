@@ -722,14 +722,22 @@ use super::verdict::*;
     #[test]
     fn the_warm_path_re_probes_instead_of_trusting_what_it_knows() {
         let addr = v4("203.0.113.9");
-        // A blackhole address in TEST-NET-3: nothing there, so a probe says dead.
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = calls.clone();
+        let probe = move |_: IpAddr, _: Duration, _: Option<&str>| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            false
+        };
         remember_liveness(addr, true);
         assert_eq!(cached_liveness(&addr), Some(true));
 
         // The client path takes the cached word for it and stays cheap...
-        assert!(dead_addrs(&[addr], false, None).is_empty());
-        // ...while the warm path asks the network and finds out otherwise.
-        assert_eq!(dead_addrs(&[addr], true, None), vec![addr]);
+        assert!(dead_addrs_with_probe(&[addr], false, None, probe.clone()).is_empty());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // ...while the warm path calls the probe and replaces the stale verdict.
+        assert_eq!(dead_addrs_with_probe(&[addr], true, None, probe), vec![addr]);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(cached_liveness(&addr), Some(false));
     }
 
     /// Believing "alive" for longer than the providers keep an address alive is

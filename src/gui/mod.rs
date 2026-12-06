@@ -5,6 +5,7 @@
 //! goes to the `ops` worker and comes back as status snapshots and log lines.
 
 mod icon;
+mod log_view;
 mod main_view;
 pub(crate) mod renderer;
 pub(crate) mod report;
@@ -142,6 +143,7 @@ pub struct App {
     pub last_activity_poll: Option<std::time::Instant>,
     /// Last time logs were copied to clipboard (for button feedback).
     pub logs_copied_at: Option<std::time::Instant>,
+    pub log_filter: log_view::Filter,
     /// Whether the "What's new" changelog modal is open.
     pub show_changelog_modal: bool,
     frames: u8,
@@ -246,6 +248,7 @@ impl App {
             activity_summary: None,
             last_activity_poll: None,
             logs_copied_at: None,
+            log_filter: log_view::Filter::default(),
             show_changelog_modal: false,
             frames: 0,
         }

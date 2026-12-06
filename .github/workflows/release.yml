@@ -348,31 +348,28 @@ jobs:
           fi
 
           {
-            echo "## Open Antigravity v${VERSION}"
+            echo "# Open Antigravity v${VERSION}"
             echo ""
-            echo "Портативная модифицированная сборка для Antigravity (Google IDE)."
-            echo ""
-            if [ -n "$CHANGELOG" ]; then
-              echo "$CHANGELOG"
-              echo ""
+            if [ -f "../docs/releases/v${VERSION}.md" ]; then
+              cat "../docs/releases/v${VERSION}.md"
+            else
+              printf '%s\n' "$CHANGELOG"
             fi
-            echo "### 📦 Скачать сборку"
-            echo "- 🪟 **Windows (установщик .exe):** [OpenAntigravity_windows_v${VERSION}_setup.exe](${DL_URL}/OpenAntigravity_windows_v${VERSION}_setup.exe)"
-            echo "- 🪟 **Windows (портативная версия в data/):** [OpenAntigravity_windows_v${VERSION}_portable.zip](${DL_URL}/OpenAntigravity_windows_v${VERSION}_portable.zip)"
-            echo "- 🐧 **Linux (AppImage, рекомендуется для Steam Deck / Ubuntu / Fedora):** [OpenAntigravity-x86_64.AppImage](${DL_URL}/OpenAntigravity-x86_64.AppImage)"
-            echo "- 🐧 **Linux (архив .tar.gz):** [OpenAntigravity_linux_v${VERSION}.tar.gz](${DL_URL}/OpenAntigravity_linux_v${VERSION}.tar.gz)"
             echo ""
-            echo "### 🚀 Особенности"
-            echo "- **Избирательное проксирование:** через прокси идут только вызовы моделей Google, остальной трафик системы и IDE не затрагивается."
-            echo "- **Свой прокси:** поддержка формата \`логин:пароль@хост:порт\` или цепочки резервирования \`основной;резервный\`."
-            echo "- **Полная портативность:** все настройки хранятся в каталоге \`data/\` рядом с приложением."
-            echo "- **Поддержка Steam Deck:** готовый AppImage и портативная сборка со встроенной иконкой и адаптивным интерфейсом."
-            echo "- **Двойной интерфейс:** современный графический интерфейс (GUI) + терминальный текстовый режим (TUI)."
+            echo "## Скачать"
             echo ""
-            echo "### 🔒 Контрольные суммы (SHA256)"
-            echo "\`\`\`"
+            echo "| Система | Файл |"
+            echo "| --- | --- |"
+            echo "| Windows — установщик | [Setup .exe](${DL_URL}/OpenAntigravity_windows_v${VERSION}_setup.exe) |"
+            echo "| Windows — портативная версия | [Portable .zip](${DL_URL}/OpenAntigravity_windows_v${VERSION}_portable.zip) |"
+            echo "| Linux / Steam Deck | [AppImage](${DL_URL}/OpenAntigravity-x86_64.AppImage) |"
+            echo "| Linux — портативный архив | [.tar.gz](${DL_URL}/OpenAntigravity_linux_v${VERSION}.tar.gz) |"
+            echo ""
+            echo "## Контрольные суммы SHA256"
+            echo ""
+            echo '```'
             cat SHA256SUMS.txt
-            echo "\`\`\`"
+            echo '```'
           } > RELEASE_NOTES.md
 
       - name: Create GitHub Release

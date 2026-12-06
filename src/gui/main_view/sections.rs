@@ -3,7 +3,6 @@
 use eframe::egui::{self, CornerRadius, Stroke};
 use std::time::Duration;
 
-use crate::gui::status::plural;
 use crate::gui::widgets::{self, Icon};
 use crate::gui::{theme, App};
 use crate::ops::{Cap, Cmd, Level};
@@ -857,60 +856,53 @@ pub(super) fn system_section(app: &mut App, ui: &mut egui::Ui) {
 // ---------------------------------------------------------------------------
 
 pub(super) fn logs_screen(app: &mut App, ui: &mut egui::Ui, avail_h: f32) {
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("События и логи")
-                .size(13.0)
-                .strong()
-                .color(theme::TEXT),
-        );
-        let lines = app.log.len();
-        ui.label(
-            egui::RichText::new(format!(
-                "{} {}",
-                lines,
-                plural(lines as u64, "строка", "строки", "строк")
-            ))
-            .size(12.0)
-            .color(theme::MUTED),
-        );
+    let query = ui.add(
+        egui::TextEdit::singleline(&mut app.log_filter.query)
+            .hint_text("Поиск по журналу…")
+            .desired_width(f32::INFINITY)
+            .char_limit(256),
+    );
+    if query.changed() {
+        app.logs_copied_at = None;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.checkbox(&mut app.log_filter.problems_only, "Ошибки и предупреждения").changed() {
+            app.logs_copied_at = None;
+        }
+        ui.checkbox(&mut app.log_filter.follow, "Автопрокрутка");
+    });
+    ui.add_space(4.0);
 
+    let shown = app.log_filter.visible(&app.log).len();
+    let mut clear = false;
+    let mut copy = false;
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("Показано {shown} из {}", app.log.len()))
+            .size(11.5).color(theme::MUTED));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-
-            let clear_resp = widgets::btn(ui, Some(Icon::Trash), "Очистить", 11.5, None);
-            if clear_resp.clicked() {
-                app.log.clear();
-            }
-
-            let copied = app
-                .logs_copied_at
-                .map(|t| t.elapsed() < Duration::from_secs(3))
-                .unwrap_or(false);
-            let (copy_icon, copy_label) = if copied {
-                (Icon::Check, "Скопировано!")
-            } else {
-                (Icon::Copy, "Скопировать")
-            };
-
-            let copy_resp = widgets::btn(ui, Some(copy_icon), copy_label, 11.5, None);
-            if copy_resp.clicked() {
-                let text = app
-                    .log
-                    .iter()
-                    .map(|(lvl, line)| format!("[{lvl:?}] {line}"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                ui.ctx().copy_text(text);
-                app.logs_copied_at = Some(std::time::Instant::now());
-            }
+            clear = widgets::btn(ui, Some(Icon::Trash), "Очистить", 11.5, None).clicked();
+            let copied = app.logs_copied_at
+                .map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
+            let (icon, label) = if copied { (Icon::Check, "Скопировано!") }
+                else { (Icon::Copy, "Скопировать") };
+            copy = ui.add_enabled_ui(shown > 0, |ui| {
+                widgets::btn(ui, Some(icon), label, 11.5, None)
+                    .on_hover_text("Скопировать только строки, показанные с текущим фильтром")
+            }).inner.clicked();
         });
     });
-
+    if clear {
+        app.log.clear();
+        app.logs_copied_at = None;
+    }
+    let visible = app.log_filter.visible(&app.log);
+    if copy {
+        ui.ctx().copy_text(crate::gui::log_view::Filter::copy_text(&visible));
+        app.logs_copied_at = Some(std::time::Instant::now());
+    }
     ui.add_space(6.0);
-
-    let card_h = (avail_h - 36.0).max(180.0);
-
+    let card_h = (avail_h - 112.0).max(120.0);
     egui::Frame::new()
         .fill(theme::CARD)
         .corner_radius(CornerRadius::same(theme::RADIUS))
@@ -918,26 +910,22 @@ pub(super) fn logs_screen(app: &mut App, ui: &mut egui::Ui, avail_h: f32) {
         .stroke(Stroke::new(1.0, theme::CARD_BORDER))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let inner_h = (card_h - 20.0).max(160.0);
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .max_height(inner_h)
-                .stick_to_bottom(true)
+                .max_height((card_h - 20.0).max(100.0))
+                .stick_to_bottom(app.log_filter.follow)
                 .show(ui, |ui| {
-                    if app.log.is_empty() {
-                        ui.add_space(40.0);
+                    if visible.is_empty() {
+                        ui.add_space(30.0);
                         ui.vertical_centered(|ui| {
-                            ui.label(
-                                egui::RichText::new("Журнал пуст")
-                                    .size(13.0)
-                                    .color(theme::SUBTLE),
-                            );
+                            let message = if app.log.is_empty() { "Журнал пуст" }
+                                else { "По текущему фильтру ничего не найдено" };
+                            ui.label(egui::RichText::new(message).size(13.0).color(theme::MUTED));
                         });
-                        ui.add_space(40.0);
+                        ui.add_space(30.0);
                         return;
                     }
-
-                    for (lvl, line) in &app.log {
+                    for (lvl, line) in visible {
                         let color = match lvl {
                             Level::Ok => theme::OK,
                             Level::Err => theme::BAD,
@@ -945,14 +933,8 @@ pub(super) fn logs_screen(app: &mut App, ui: &mut egui::Ui, avail_h: f32) {
                             Level::Step => theme::TEXT,
                             _ => theme::MUTED,
                         };
-                        ui.label(
-                            egui::RichText::new(line)
-                                .size(11.5)
-                                .monospace()
-                                .color(color),
-                        );
+                        ui.label(egui::RichText::new(line).size(11.5).monospace().color(color));
                     }
                 });
         });
 }
-
