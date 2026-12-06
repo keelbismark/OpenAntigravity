@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="280" viewBox="0 0 880 280" role="img" aria-labelledby="title desc">
+  <title id="title">Open Antigravity</title>
+  <desc id="desc">Windows, Linux, SteamOS. Portable networking for Google Antigravity.</desc>
+  <rect width="880" height="280" fill="#101412"/>
+  <path d="M36 32H844M36 248H844" stroke="#303A33"/>
+  <path d="M36 32H92" stroke="#B4C9A7" stroke-width="3"/>
+  <g font-family="Georgia, 'Times New Roman', serif" fill="#F1EFE6">
+    <text x="34" y="113" font-size="66">Open</text>
+    <text x="34" y="183" font-size="66">Antigravity</text>
+  </g>
+  <text x="38" y="225" fill="#ADB7AB" font-family="Arial, Helvetica, sans-serif" font-size="18">Windows · Linux · SteamOS</text>
+  <g fill="none" stroke="#344039">
+    <circle cx="694" cy="140" r="79"/>
+    <ellipse cx="694" cy="140" rx="35" ry="79"/>
+    <ellipse cx="694" cy="140" rx="79" ry="29"/>
+    <path d="M615 140H773M694 61V219"/>
+    <path d="M560 92H599L622 113M560 190H599L622 169M765 112L791 89H830"/>
+  </g>
+  <path d="M560 140H652L675 117H713L736 140H795L819 164H838" fill="none" stroke="#B4C9A7" stroke-width="2.5"/>
+  <g fill="#101412" stroke="#B4C9A7" stroke-width="2">
+    <circle cx="560" cy="140" r="4"/>
+    <circle cx="694" cy="117" r="4"/>
+    <circle cx="838" cy="164" r="4"/>
+  </g>
+</svg>

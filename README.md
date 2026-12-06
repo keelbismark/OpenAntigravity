@@ -1,59 +1,47 @@
-<div align="center">
-
-<img src="icon.png" width="72" height="72" alt="Open Antigravity" />
-
-# Open Antigravity
-
-[![Q.E.D. Standard](https://img.shields.io/badge/Q.E.D.-Quality%20%3E%20Speed-000000?style=flat&logo=target)](https://github.com/keelbismark/qed)
-
-**Портативная среда для работы с Google Antigravity в любом регионе**
-
-[![Release](https://img.shields.io/github/v/release/keelbismark/OpenAntigravity?color=ffffff&labelColor=18181b&style=flat-square)](https://github.com/keelbismark/OpenAntigravity/releases)
-[![License](https://img.shields.io/badge/license-MIT-ffffff?labelColor=18181b&style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20SteamOS-ffffff?labelColor=18181b&style=flat-square)](#)
-[![Website](https://img.shields.io/badge/docs-GitHub%20Pages-ffffff?labelColor=18181b&style=flat-square)](https://keelbismark.github.io/OpenAntigravity/)
-
-[Сайт проекта](https://keelbismark.github.io/OpenAntigravity/) • [Скачать Antigravity](https://antigravity.google/download) • [Загрузка](#загрузка) • [Свой прокси (VPS)](PROXY_SETUP.md) • [Roadmap](ROADMAP.md) • [Postmortem v1.5.1–v1.5.9](docs/POSTMORTEM.md)
-
-</div>
-
-> **Open Antigravity** — автономная утилита для комфортной работы с Google Antigravity (Antigravity 2.0, IDE, CLI). Обеспечивает стабильный доступ к AI-моделям из любого региона без необходимости включать общесистемный VPN.
->
-> Редактор загружается отдельно: **[Скачать Google Antigravity](https://antigravity.google/download)**.
-
----
-
-## Архитектура
-
-Через локальный шлюз проходят исключительно служебные запросы к API AI-моделей Google. Браузер, git, консоль и система работают напрямую на полной скорости вашего интернета:
-
-<p align="center">
-  <img src="assets/architecture.svg" alt="Архитектура маршрутизации Open Antigravity" width="100%">
+<p>
+  <img src="assets/readme-cover.svg" width="100%" alt="Open Antigravity — Windows, Linux, SteamOS">
 </p>
 
----
+**Google Antigravity через собственный прокси.** Портативная утилита на Rust для IDE и CLI: направляет запросы к моделям через локальный шлюз, оставляя остальной трафик системы на прямом соединении.
 
-## Возможности
+**[Скачать последнюю версию →](https://github.com/keelbismark/OpenAntigravity/releases/latest)** &nbsp; [Сайт проекта](https://keelbismark.github.io/OpenAntigravity/) · [Свой прокси](PROXY_SETUP.md) · [MIT](LICENSE)
 
-* **Избирательная маршрутизация** — перенаправляются только запросы к AI-моделям, остальной трафик системы идёт напрямую.
-* **Multi-Proxy Racing** — автоматическое соревнование узлов по задержке (RTT) и выбор самого быстрого.
-* **CLI и окружение** — экспорт `HTTP_PROXY` для PowerShell, CMD и Bash в 1 клик, запуск настроенного терминала.
-* **Live-мониторинг** — замер пинга в реальном времени и инспектор активности Language Server.
-* **Автопатч и Watchdog** — автоматическое восстановление патча при обновлениях редактора.
-* **100% портативность** — все настройки хранятся в папке `data/` рядом с бинарником.
-* **Кроссплатформенность** — поддержка Windows, Linux, Steam Deck (SteamOS) и терминальный TUI для SSH.
+Windows · Linux · Steam Deck / SteamOS · GUI / TUI / CLI
 
----
+Редактор устанавливается отдельно: [скачать Google Antigravity](https://antigravity.google/download).
+
+## Начать работу
+
+1. Установите Google Antigravity и скачайте сборку Open Antigravity для своей системы.
+2. Запустите утилиту и нажмите **«Подключить Antigravity»**.
+3. На вкладке **«Прокси»** укажите свой сервер. Настройка сервера описана в [руководстве](PROXY_SETUP.md).
+4. Откройте Antigravity и войдите в Google-аккаунт.
+
+## Как устроено подключение
+
+Локальный шлюз обслуживает запросы к моделям Google. Браузер, git и другие приложения сохраняют прямое подключение:
+
+<p>
+  <img src="assets/architecture.svg" width="100%" alt="Запросы Antigravity к моделям идут через локальный шлюз и прокси; остальные приложения подключаются напрямую.">
+</p>
+
+## В повседневной работе
+
+- **Выбор узла по задержке.** Multi-Proxy Racing сравнивает доступные прокси и выбирает самый быстрый.
+- **Терминал с готовым окружением.** Экспорт `HTTP_PROXY` для PowerShell, CMD и Bash и запуск настроенной консоли.
+- **Диагностика под рукой.** Пинг в реальном времени и инспектор активности Language Server.
+- **Восстановление после обновлений.** Watchdog следит за патчем редактора.
+- **Настройки рядом с приложением.** Папка `data/` переносится вместе с бинарником.
+- **Несколько способов запуска.** Windows, Linux, Steam Deck и терминальный TUI для SSH.
 
 ## Загрузка
 
-Готовые сборки: **[GitHub Releases](https://github.com/keelbismark/OpenAntigravity/releases/latest)**
+| Система | Варианты |
+| :--- | :--- |
+| Windows | [Установщик `.exe` или портативный `.zip`](https://github.com/keelbismark/OpenAntigravity/releases/latest) |
+| Linux / Steam Deck | [AppImage](https://github.com/keelbismark/OpenAntigravity/releases/latest/download/OpenAntigravity-x86_64.AppImage) или [архив `.tar.gz`](https://github.com/keelbismark/OpenAntigravity/releases/latest) |
 
-* **Windows (установщик):** [Скачать .exe](https://github.com/keelbismark/OpenAntigravity/releases/latest)
-* **Windows (портативная версия):** [Скачать .zip](https://github.com/keelbismark/OpenAntigravity/releases/latest)
-* **Linux / Steam Deck:** [OpenAntigravity-x86_64.AppImage](https://github.com/keelbismark/OpenAntigravity/releases/latest/download/OpenAntigravity-x86_64.AppImage) (`chmod +x *.AppImage && ./*.AppImage`)
-* **Linux (портативный архив):** [Скачать .tar.gz](https://github.com/keelbismark/OpenAntigravity/releases/latest)
-* **Официальный сайт:** [keelbismark.github.io/OpenAntigravity](https://keelbismark.github.io/OpenAntigravity/)
+Для AppImage разрешите запуск файла: `chmod +x *.AppImage`.
 
 ### TUI в 1 команду
 
@@ -69,14 +57,7 @@ irm https://raw.githubusercontent.com/keelbismark/OpenAntigravity/main/tui.ps1 |
 
 ---
 
-## Использование
-
-1. Установите Google Antigravity: [antigravity.google/download](https://antigravity.google/download).
-2. Запустите Open Antigravity и нажмите кнопку **«Подключить Antigravity»**.
-3. На вкладке **«Прокси»** укажите свой сервер (`логин:пароль@хост:порт`). Инструкция по настройке: [**`PROXY_SETUP.md`**](PROXY_SETUP.md).
-4. Откройте Antigravity и войдите в Google-аккаунт.
-
-### Headless CLI и автоматизация (скрипты, CI/CD, headless)
+## CLI и автоматизация
 
 Утилита поддерживает полноценное управление через терминал без открытия GUI:
 
@@ -116,3 +97,9 @@ cargo build --release
 ## Лицензия
 
 Распространяется под свободной лицензией [MIT](LICENSE). Не аффилирован с Google LLC.
+
+---
+
+[Настройка прокси](PROXY_SETUP.md) · [Планы развития](ROADMAP.md) · [Разбор релизов v1.5.1–v1.5.9](docs/POSTMORTEM.md)
+
+<sub>Open Antigravity · проект <a href="https://github.com/keelbismark">KeelBismarck</a></sub>
