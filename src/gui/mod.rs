@@ -35,8 +35,8 @@ pub const DOCS_URL: &str = "https://keelbismark.github.io/OpenAntigravity";
 pub const GITHUB_URL: &str = "https://github.com/keelbismark/OpenAntigravity";
 pub const GITHUB_RELEASES_URL: &str = "https://github.com/keelbismark/OpenAntigravity/releases";
 
-const WIN_W: f32 = 560.0;
-const WIN_H: f32 = 760.0;
+const WIN_W: f32 = 520.0;
+const WIN_H: f32 = 720.0;
 
 /// How many log lines are kept. The window can stay open for days; an unbounded
 /// Vec of every line a re-patch loop produced is a slow leak.

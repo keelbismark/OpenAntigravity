@@ -1,31 +1,31 @@
 //! One place for every colour, radius and spacing the GUI uses.
 //!
-//! Shares the website's graphite, paper and sage palette. Accent identifies
-//! actions; success, warning and error colours are reserved for state.
+//! A compact desktop utility: neutral surfaces, system UI typography and a
+//! restrained action accent. Status colours are reserved for operational state.
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
-/// Window background, shared with the project site.
-pub const BG: Color32 = Color32::from_rgb(0x10, 0x14, 0x12);
+/// Neutral desktop background.
+pub const BG: Color32 = Color32::from_rgb(0x17, 0x19, 0x1D);
 /// Slightly raised surface for grouped controls.
-pub const CARD: Color32 = Color32::from_rgb(0x16, 0x1C, 0x18);
-pub const CARD_BORDER: Color32 = Color32::from_rgb(0x34, 0x40, 0x39);
+pub const CARD: Color32 = Color32::from_rgb(0x1E, 0x21, 0x27);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(0x34, 0x3A, 0x44);
 /// A control inside a card (text field, inactive switch track, charts).
-pub const SUNKEN: Color32 = Color32::from_rgb(0x1C, 0x24, 0x1F);
+pub const SUNKEN: Color32 = Color32::from_rgb(0x13, 0x16, 0x1B);
 /// Hairline between rows and subtle borders.
-pub const LINE: Color32 = Color32::from_rgb(0x34, 0x40, 0x39);
+pub const LINE: Color32 = Color32::from_rgb(0x34, 0x3A, 0x44);
 
-/// Warm paper text.
-pub const TEXT: Color32 = Color32::from_rgb(0xF1, 0xEF, 0xE6);
+/// Primary control and content text.
+pub const TEXT: Color32 = Color32::from_rgb(0xE7, 0xEA, 0xF0);
 /// Secondary text: descriptions, paths and hints.
-pub const MUTED: Color32 = Color32::from_rgb(0xA7, 0xB0, 0xA5);
+pub const MUTED: Color32 = Color32::from_rgb(0xA8, 0xB0, 0xBE);
 /// Very subtle text.
-pub const SUBTLE: Color32 = Color32::from_rgb(0x8E, 0x9C, 0x90);
+pub const SUBTLE: Color32 = Color32::from_rgb(0x93, 0x9E, 0xAF);
 
-/// Sage accent for primary actions and selection.
-pub const ACCENT: Color32 = Color32::from_rgb(0xB4, 0xC9, 0xA7);
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xCC, 0xDC, 0xC2);
-pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x2B, 0x38, 0x2E);
+/// Action accent, deliberately separate from the green success state.
+pub const ACCENT: Color32 = Color32::from_rgb(0x88, 0xAF, 0xF5);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xA8, 0xC5, 0xFA);
+pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x28, 0x34, 0x49);
 
 /// "On / succeeded": distinct from the action accent.
 pub const OK: Color32 = Color32::from_rgb(0x78, 0xC4, 0x99);
@@ -36,9 +36,8 @@ pub const WARN: Color32 = Color32::from_rgb(0xE4, 0xB7, 0x70);
 /// "Off / failed".
 pub const BAD: Color32 = Color32::from_rgb(0xE0, 0x88, 0x7F);
 
-pub const RADIUS: u8 = 4;
-pub const RADIUS_SMALL: u8 = 3;
-pub const RADIUS_PILL: u8 = 99;
+pub const RADIUS: u8 = 6;
+pub const RADIUS_SMALL: u8 = 4;
 
 /// The one easing curve for every state change in the window. `cubic_out`
 /// answers fast and settles slow — the strong ease-out the animation recipes
@@ -122,42 +121,7 @@ fn install_font(ctx: &egui::Context) {
         }
     }
 
-    // A title family with proportional fallbacks, including Cyrillic and
-    // symbols. Nothing is downloaded or required on the user's machine.
-    let mut editorial = fonts.families[&egui::FontFamily::Proportional].clone();
-    #[cfg(target_os = "windows")]
-    let serif_paths = [std::path::PathBuf::from(
-        std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string()),
-    )
-    .join("Fonts")
-    .join("georgia.ttf")];
-    #[cfg(not(target_os = "windows"))]
-    let serif_paths = [
-        std::path::PathBuf::from(
-            "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
-        ),
-        std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"),
-        std::path::PathBuf::from("/usr/share/fonts/TTF/DejaVuSerif.ttf"),
-    ];
-    for path in serif_paths {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(
-                "editorial".to_string(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            editorial.insert(0, "editorial".to_string());
-            break;
-        }
-    }
-    fonts
-        .families
-        .insert(egui::FontFamily::Name("Editorial".into()), editorial);
     ctx.set_fonts(fonts);
-}
-
-/// Display font for the application identity, never for dense control labels.
-pub fn title_font(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name("Editorial".into()))
 }
 
 /// Applies the theme to a context. Called once at startup.
@@ -219,7 +183,7 @@ pub fn apply(ctx: &egui::Context) {
             ),
         ]
         .into();
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         style.spacing.button_padding = egui::vec2(12.0, 7.0);
         style.spacing.interact_size.y = 26.0;
         // Always visible and taking its own column, not floating over the

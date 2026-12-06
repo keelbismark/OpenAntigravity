@@ -86,7 +86,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
             widgets::badge(ui, label, accent);
         }
     });
-    ui.add_space(10.0);
+    ui.add_space(6.0);
     let logs_label = format!("Журнал ({})", app.log.len());
     let options = [
         (Tab::Main, "Обзор"),
@@ -94,7 +94,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
         (Tab::Doctor, "Диагностика"),
         (Tab::Logs, &logs_label),
     ];
-    widgets::site_tabs(ui, &mut app.current_tab, &options);
+    widgets::navigation_tabs(ui, &mut app.current_tab, &options);
 }
 
 // ---------------------------------------------------------------------------
@@ -104,13 +104,13 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
 fn main_screen(app: &mut App, ui: &mut egui::Ui) {
     cards::hero_status_card(app, ui);
 
-    ui.add_space(14.0);
+    ui.add_space(10.0);
     cards::quick_proxy_card(app, ui);
 
-    ui.add_space(14.0);
+    ui.add_space(10.0);
     sections::components_section(app, ui);
 
-    ui.add_space(14.0);
+    ui.add_space(10.0);
     sections::system_section(app, ui);
 }
 

@@ -126,25 +126,14 @@ pub fn section_header(ui: &mut egui::Ui, text: &str) {
     );
 }
 
-/// Application identity with a display title and a separate metadata column.
+/// Compact app toolbar: system UI font, version and install mode on one line.
 pub fn identity_header(ui: &mut egui::Ui, version: &str, mode: &str, tooltip: &str) {
-    ui.label(
-        egui::RichText::new("ЦЕНТР ПОДКЛЮЧЕНИЯ")
-            .size(10.0)
-            .color(theme::MUTED),
-    );
     ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Open Antigravity")
-                .font(theme::title_font(28.0))
-                .color(theme::TEXT),
-        );
+        ui.label(egui::RichText::new("Open Antigravity").size(17.0).strong().color(theme::TEXT));
+        ui.label(egui::RichText::new(version).size(11.0).color(theme::MUTED));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(version).size(11.5).color(theme::ACCENT));
-                ui.label(egui::RichText::new(mode).size(10.5).color(theme::MUTED))
-                    .on_hover_text(tooltip);
-            });
+            ui.label(egui::RichText::new(mode).size(11.0).color(theme::MUTED))
+                .on_hover_text(tooltip);
         });
     });
 }
@@ -471,85 +460,34 @@ pub fn profile_pill(
     }
 }
 
-/// Clean navigation tabs matching the website with a smooth sliding active underline indicator.
-pub fn site_tabs<T: PartialEq + Copy>(
+/// Standard egui buttons provide native focus, keyboard and pressed feedback.
+pub fn navigation_tabs<T: PartialEq + Copy>(
     ui: &mut egui::Ui,
     current: &mut T,
     options: &[(T, &str)],
 ) -> bool {
     let mut changed = false;
-    let tabs_id = ui.id().with("site_tabs_slider");
-    let mut target_rect: Option<(f32, f32)> = None;
-
-    let available = ui.available_width();
     let gap = 4.0;
     let count = options.len().max(1) as f32;
-    let tab_width = ((available - gap * (count - 1.0)) / count).max(1.0);
+    let width = ((ui.available_width() - gap * (count - 1.0)) / count).max(1.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (val, label) in options {
-            let is_active = *val == *current;
-            let font = egui::FontId::proportional(13.5);
-            let size = egui::vec2(tab_width, 36.0);
-            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-            resp.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::SelectableLabel,
-                    true,
-                    is_active,
-                    *label,
-                )
-            });
-
-            if resp.clicked() && !is_active {
-                *current = *val;
+        for (value, label) in options {
+            let selected = *current == *value;
+            let button = egui::Button::new(
+                egui::RichText::new(*label).size(13.0)
+                    .color(if selected { theme::ACCENT } else { theme::MUTED }),
+            )
+            .selected(selected)
+            .fill(if selected { theme::CARD } else { theme::BG })
+            .stroke(if selected { Stroke::new(1.0, theme::LINE) } else { Stroke::NONE })
+            .corner_radius(CornerRadius::same(theme::RADIUS_SMALL));
+            if ui.add_sized(egui::vec2(width, 32.0), button).clicked() && !selected {
+                *current = *value;
                 changed = true;
-            }
-
-            if is_active {
-                target_rect = Some((rect.left(), rect.right()));
-            }
-
-            let hover_t = theme::ease(ui.ctx(), resp.id.with("tab_h"), resp.hovered(), 0.12);
-            let active_t = theme::ease(ui.ctx(), resp.id.with("tab_a"), is_active, 0.15);
-
-            if ui.is_rect_visible(rect) {
-                let painter = ui.painter();
-                let text_pos = egui::pos2(rect.left() + 2.0, rect.top() + 8.0);
-                let unselected = lerp_color(theme::MUTED, egui::Color32::WHITE, hover_t);
-                let text_col = lerp_color(unselected, theme::TEXT, active_t);
-                let galley = painter.layout_no_wrap(label.to_string(), font, text_col);
-                painter.galley(text_pos, galley, text_col);
             }
         }
     });
-
-    // Subtle baseline underneath tab navigation
-    let avail_w = ui.available_width();
-    let (line_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 1.0), Sense::hover());
-    let baseline_y = line_rect.top();
-    ui.painter().line_segment(
-        [
-            egui::pos2(line_rect.left(), baseline_y),
-            egui::pos2(line_rect.right(), baseline_y),
-        ],
-        Stroke::new(1.0, theme::LINE),
-    );
-
-    // Smooth sliding active underline indicator
-    if let Some((target_left, target_right)) = target_rect {
-        let left = ui
-            .ctx()
-            .animate_value_with_time(tabs_id.with("slide_l"), target_left, 0.18);
-        let right = ui
-            .ctx()
-            .animate_value_with_time(tabs_id.with("slide_r"), target_right, 0.18);
-        ui.painter().line_segment(
-            [egui::pos2(left, baseline_y), egui::pos2(right, baseline_y)],
-            Stroke::new(2.0, theme::ACCENT),
-        );
-    }
-
     changed
 }
 
@@ -578,28 +516,15 @@ pub fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
     )
 }
 
-/// A styled modern pill badge matching the website (.pill-badge).
+/// A compact status line; colour belongs to the state dot, not a decorative pill.
 pub fn badge(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
-    let font_id = egui::FontId::proportional(11.5);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font_id, theme::TEXT);
-    let padding = egui::vec2(8.0, 3.5);
-    let desired_size = egui::vec2(galley.size().x + padding.x * 2.0 + 10.0, galley.size().y + padding.y * 2.0);
-    let (rect, _) = ui.allocate_exact_size(desired_size, Sense::hover());
+    let font = egui::FontId::proportional(11.5);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, theme::MUTED);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(galley.size().x + 14.0, 21.0), Sense::hover());
     if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        let bg = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 12);
-        let stroke = Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 30));
-        painter.rect(
-            rect,
-            CornerRadius::same(theme::RADIUS_PILL),
-            bg,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-        let dot_center = egui::pos2(rect.left() + padding.x + 1.0, rect.center().y);
-        painter.circle_filled(dot_center, 3.0, color);
-        let text_pos = egui::pos2(rect.left() + padding.x + 9.0, rect.top() + padding.y);
-        painter.galley(text_pos, galley, theme::TEXT);
+        ui.painter().circle_filled(egui::pos2(rect.left() + 3.0, rect.center().y), 3.0, color);
+        let pos = egui::pos2(rect.left() + 13.0, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(pos, galley, theme::MUTED);
     }
 }
 
@@ -774,7 +699,7 @@ pub fn latency_chart(
 }
 
 /// The one filled button per screen — the action the user came to press.
-/// The primary action shares the website's sage accent.
+/// A primary desktop action, distinct from success and warning states.
 pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     let btn = egui::Button::new(
         egui::RichText::new(text)
@@ -832,7 +757,7 @@ mod tests {
 
     #[test]
     fn identity_and_navigation_fit_and_every_tab_can_be_selected() {
-        for width in [480.0, 560.0] {
+        for width in [480.0, 520.0] {
             let ctx = egui::Context::default();
             theme::apply(&ctx);
             let options = [
@@ -848,11 +773,14 @@ mod tests {
                 let frame = egui::Frame::new().inner_margin(16);
                 frame.show(ui, |ui| {
                     let available = ui.available_width();
-                    identity_header(ui, "v1.6.13", "Установленная", "Режим приложения");
+                    let header = ui.scope(|ui| {
+                        identity_header(ui, "v1.7.1", "Установленная", "Режим приложения");
+                    }).response.rect;
+                    assert!(header.height() <= 30.0, "app identity must stay a compact toolbar");
                     ui.add_space(10.0);
                     *nav_rect = ui
                         .scope(|ui| {
-                            site_tabs(ui, current, &options);
+                            navigation_tabs(ui, current, &options);
                         })
                         .response
                         .rect;
@@ -875,7 +803,7 @@ mod tests {
             for expected in 0..4 {
                 let pos = egui::pos2(
                     nav_rect.left() + expected as f32 * (tab_width + 4.0) + tab_width / 2.0,
-                    nav_rect.top() + 18.0,
+                    nav_rect.top() + 16.0,
                 );
                 for pressed in [true, false] {
                     ctx.run_ui(
