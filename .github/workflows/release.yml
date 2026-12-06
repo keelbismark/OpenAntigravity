@@ -298,10 +298,20 @@ jobs:
           DL_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
           cd dist_release
+          for file in \
+            "OpenAntigravity_windows_v${VERSION}_setup.exe" \
+            "OpenAntigravity_windows_v${VERSION}_portable.zip" \
+            "OpenAntigravity-x86_64.AppImage" \
+            "OpenAntigravity_linux_v${VERSION}.tar.gz"; do
+            if [ ! -s "$file" ]; then
+              echo "Missing or empty release artifact: $file" >&2
+              exit 1
+            fi
+          done
           sha256sum OpenAntigravity_windows_v${VERSION}_setup.exe \
                     OpenAntigravity_windows_v${VERSION}_portable.zip \
                     OpenAntigravity-x86_64.AppImage \
-                    OpenAntigravity_linux_v${VERSION}.tar.gz > SHA256SUMS.txt 2>/dev/null || true
+                    OpenAntigravity_linux_v${VERSION}.tar.gz > SHA256SUMS.txt
 
           SHA_WIN_PORT=$(sha256sum OpenAntigravity_windows_v${VERSION}_portable.zip 2>/dev/null | awk '{print $1}' || echo "")
           SHA_WIN_SETUP=$(sha256sum OpenAntigravity_windows_v${VERSION}_setup.exe 2>/dev/null | awk '{print $1}' || echo "")
@@ -378,6 +388,7 @@ jobs:
           tag_name: v${{ steps.ver.outputs.VERSION }}
           name: Open Antigravity v${{ steps.ver.outputs.VERSION }}
           body_path: dist_release/RELEASE_NOTES.md
+          fail_on_unmatched_files: true
           files: |
             dist_release/OpenAntigravity_windows_v${{ steps.ver.outputs.VERSION }}_setup.exe
             dist_release/OpenAntigravity_windows_v${{ steps.ver.outputs.VERSION }}_portable.zip
