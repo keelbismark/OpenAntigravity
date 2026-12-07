@@ -1,13 +1,13 @@
 {
-  "version": "1.7.0",
-  "notes": "Open Antigravity v1.7.0",
-  "page": "https://github.com/keelbismark/OpenAntigravity/releases/tag/v1.7.0",
-  "url_windows": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.0/OpenAntigravity_windows_v1.7.0_portable.zip",
-  "url_windows_setup": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.0/OpenAntigravity_windows_v1.7.0_setup.exe",
-  "url_windows_portable": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.0/OpenAntigravity_windows_v1.7.0_portable.zip",
-  "url_linux": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.0/OpenAntigravity_linux_v1.7.0.tar.gz",
-  "url_appimage": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.0/OpenAntigravity-x86_64.AppImage",
-  "sha256_windows": "98f729124ff200a13e13b118b6955fc10c084e06b0a55c351beda02da9611d42",
-  "sha256_linux": "beeccd9bd90dbf802bf49cf1d13672fcb5586e71725bd5f6713781a68592463f",
-  "sha256_appimage": "14f9a95ba4efc6b17dcfaa1ebabe6917745c2283b3860869db6f6eb3d10a7b65"
+  "version": "1.7.1",
+  "notes": "Open Antigravity v1.7.1",
+  "page": "https://github.com/keelbismark/OpenAntigravity/releases/tag/v1.7.1",
+  "url_windows": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.1/OpenAntigravity_windows_v1.7.1_portable.zip",
+  "url_windows_setup": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.1/OpenAntigravity_windows_v1.7.1_setup.exe",
+  "url_windows_portable": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.1/OpenAntigravity_windows_v1.7.1_portable.zip",
+  "url_linux": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.1/OpenAntigravity_linux_v1.7.1.tar.gz",
+  "url_appimage": "https://github.com/keelbismark/OpenAntigravity/releases/download/v1.7.1/OpenAntigravity-x86_64.AppImage",
+  "sha256_windows": "6a22130d5b572558ccbcc3e9ac9f4a68cb496cf63a37f1a257f222c32b85816a",
+  "sha256_linux": "9aee843d0c66f558344c9dcea59455fd469f6fa470719759d6340f74545c06f2",
+  "sha256_appimage": "49ab2cfe1a87338721be06c7d65bafcfef15e875e8f3b1d258461a29477122cf"
 }
