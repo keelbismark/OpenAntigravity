@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -37,102 +37,15 @@ use crate::utils::no_window;
 // with `BadCertificate`. The CA helpers below survive for one purpose - removing
 // a certificate an older version installed. Measurements: kb/dns.md.
 
-/// Loopback only. The port is stable because the proxy variable is a static
-/// string in the user's environment - an ephemeral port would need rewriting on
-/// every relay start, and would be wrong for any process that read it earlier.
-pub const LISTEN_IP: &str = "127.0.0.1";
-/// The port the proxy starts on, and keeps for as long as it can have it.
-pub const DEFAULT_PORT: u16 = 53129;
-/// Where it moves when it cannot (P26). 53129 is inside Windows' dynamic range
-/// (49152-65535), which is where Hyper-V, WSL 2 and Docker reserve ports and
-/// where every outgoing connection borrows one; these sit below it, where
-/// neither happens on a default Windows.
-const FALLBACK_PORTS: [u16; 6] = [43129, 44129, 45129, 46129, 47129, 48129];
-
-/// The port this process bound, 0 until it has (the relay's own answer).
-static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-
-/// The file the relay records a moved port in, beside `settings.json` - the one
-/// place the window (another process, as the same user) and the relay agree on.
-/// Absent while the proxy is on `DEFAULT_PORT`.
-fn port_file() -> PathBuf {
-    crate::dns_forwarder::log_dir().join("proxy_port")
-}
-
-/// The port the local proxy listens on: the one this process bound, else the
-/// one the relay recorded, else the default. Everything that names the proxy -
-/// the variable, the door's hop, the egress probe - asks this.
-pub fn port() -> u16 {
-    match PORT.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => recorded_port().unwrap_or(DEFAULT_PORT),
-        p => p,
-    }
-}
-
-/// The port a relay recorded on disk, if any.
-///
-/// Read from the file rather than from memory because this is machine state:
-/// the process that wrote it may have been a neighbour relay, and it may have
-/// gone since.
-fn recorded_port() -> Option<u16> {
-    fs::read_to_string(port_file())
-        .ok()
-        .and_then(|s| s.trim().parse::<u16>().ok())
-        .filter(|p| *p != 0)
-}
-
-/// Every port our relay may be on, given the port recorded on disk.
-///
-/// The default, the fallbacks, and the recorded one. `adopt` only ever picks
-/// from these, so the set is complete and bounded - and it is asked as a
-/// *set*, because the recorded port is the one piece of this that another
-/// process may have written. Asking only that port is how a healthy bypass
-/// was declared dead: the record named 43129, the live relay was on 53129,
-/// and the watchdog took the proxy variable off every ninety seconds.
-pub fn candidate_ports_from(recorded: Option<u16>) -> Vec<u16> {
-    let mut ports = vec![DEFAULT_PORT];
-    for p in FALLBACK_PORTS {
-        if !ports.contains(&p) {
-            ports.push(p);
-        }
-    }
-    if let Some(p) = recorded {
-        if p != 0 && !ports.contains(&p) {
-            ports.push(p);
-        }
-    }
-    ports
-}
-
-/// The ports this machine's relay may be on.
-pub fn candidate_ports() -> Vec<u16> {
-    candidate_ports_from(recorded_port())
-}
-
-/// How long the scan waits on one port.
-///
-/// A listener on the loopback accepts at once, so a short budget is enough.
-/// A longer one only matters for a port whose packets are being swallowed -
-/// and waiting there tells us nothing a refusal would not.
-const SCAN_BUDGET: Duration = Duration::from_millis(400);
-
-/// Takes `port` as this machine's, in this process and on disk.
-fn adopt(port: u16) {
-    PORT.store(port, std::sync::atomic::Ordering::Relaxed);
-    // Never from a test: the file is the real user's, and the relay reads it.
-    if cfg!(test) {
-        return;
-    }
-    if port == DEFAULT_PORT {
-        fs::remove_file(port_file()).ok();
-    } else {
-        let path = port_file();
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).ok();
-        }
-        fs::write(path, port.to_string()).ok();
-    }
-}
+mod ports;
+pub use ports::{
+    candidate_ports, candidate_ports_from, listener_answers, our_listener_port,
+    our_listener_port_in, port, url_at, wait_for_our_listener, DEFAULT_PORT, LISTEN_IP,
+};
+pub(crate) use ports::listen_addr;
+#[cfg(test)]
+use ports::{answers_at, wait_at};
+use ports::{addr_at, adopt, FALLBACK_PORTS};
 
 /// The URL the variable held before any move - still ours, never a foreign
 /// proxy to stand aside for (`endpoint::is_ours_on_any_port`).
@@ -252,145 +165,6 @@ fn ca_key_path() -> PathBuf {
 pub fn proxy_url() -> String {
     url_at(port())
 }
-
-/// The URL naming the proxy on `port`.
-pub fn url_at(port: u16) -> String {
-    format!("http://{}:{}", LISTEN_IP, port)
-}
-
-/// Waits up to `budget` for **our** proxy to answer, and says on which port -
-/// the one a variable written after this has to name (I53).
-///
-/// The port is read again on every try: the relay can move it while this waits
-/// (P26), and a URL built from the port read before the wait named the one it
-/// had just left - a dead port in `OAG_GATEWAY` that the watchdog, asking about
-/// the new one, would never take back off. "Ours": in the relay, the listener
-/// this process bound; elsewhere on Windows, a listener owned by the relay's exe,
-/// because somebody else's program on the default port answers too and naming it
-/// would route Antigravity into it. Linux has no table to ask, and there the
-/// proxy never moves.
-pub fn wait_for_our_listener(budget: Duration) -> Option<u16> {
-    let deadline = Instant::now() + budget;
-    loop {
-        let p = port();
-        if ours_answers(p) {
-            return Some(p);
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        thread::sleep(POLL_FOR_LISTENER);
-    }
-}
-
-fn ours_answers(port: u16) -> bool {
-    ours_answers_within(port, Duration::from_secs(1))
-}
-
-/// The same question, with a budget of our own.
-///
-/// The image check is the point: a foreign program on one of these ports is
-/// not ours, and mistaking it for ours is what made the watchdog take the
-/// proxy variable off a healthy bypass.
-fn ours_answers_within(port: u16, budget: Duration) -> bool {
-    if bound() {
-        // The relay asking about itself: `PORT` is set before `PROXY_BOUND`.
-        return PORT.load(std::sync::atomic::Ordering::Relaxed) == port;
-    }
-    if !answers_at_within(addr_at(port), budget) {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        let relay = crate::background::installed_exe();
-        let mine = std::env::current_exe().ok();
-        let names: Vec<String> = [Some(relay), mine]
-            .into_iter()
-            .flatten()
-            .filter_map(|p| {
-                p.file_name()
-                    .map(|n| n.to_string_lossy().to_ascii_lowercase())
-            })
-            .collect();
-        // A name that cannot be read is given the benefit of the doubt: the
-        // relay writes the variable itself anyway, and a refusal here would
-        // only keep the window from doing it too.
-        crate::portcheck::listener_image(addr_at(port))
-            .is_none_or(|n| names.contains(&n.to_ascii_lowercase()))
-    }
-    #[cfg(not(windows))]
-    true
-}
-
-/// The port on which OUR relay's listener answers, among `ports`.
-///
-/// Our own image has to be the one holding it - see `ours_answers_within`.
-pub fn our_listener_port_in(ports: &[u16]) -> Option<u16> {
-    ports.iter().copied().find(|p| ours_answers_within(*p, SCAN_BUDGET))
-}
-
-/// The port on which our relay's listener answers right now, if any.
-///
-/// Every port the relay may be on is asked, not the one a file happens to
-/// name. The file is written by whichever relay was running and can name a
-/// port its neighbour left behind; asking only that port is how a working
-/// bypass was declared dead.
-pub fn our_listener_port() -> Option<u16> {
-    our_listener_port_in(&candidate_ports())
-}
-
-/// The address the listener holds, as a `SocketAddr`. The IP is a literal in
-/// this file, so it cannot fail.
-pub(crate) fn listen_addr() -> std::net::SocketAddr {
-    addr_at(port())
-}
-
-fn addr_at(port: u16) -> std::net::SocketAddr {
-    std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port))
-}
-
-/// Whether something accepts connections on the proxy's address right now.
-///
-/// This is the one precondition for `HTTPS_PROXY` naming this port. The variable
-/// is user-wide, so a value pointing at a socket nobody holds does not merely
-/// leave Antigravity unrouted - it takes every proxy-aware program on the machine
-/// with it, the language server's own OAuth call included (G31). Nothing may set
-/// that variable without asking this first.
-pub fn listener_answers() -> bool {
-    answers_at(listen_addr())
-}
-
-/// The check above, with the address given: the product asks about its own port,
-/// and a test needs one nothing else on the machine can be holding. Waiting for
-/// the listener to come up is `wait_for_our_listener`, which re-reads the port.
-///
-/// A refused connection means no listener and must read as `false`. Spelled out
-/// because the version this replaces answered `true` on its own parse failure, so
-/// a mistake there would have hidden a dead proxy rather than reported one.
-fn answers_at(addr: std::net::SocketAddr) -> bool {
-    answers_at_within(addr, Duration::from_secs(1))
-}
-
-/// The check above, with a budget of our own.
-fn answers_at_within(addr: std::net::SocketAddr, budget: Duration) -> bool {
-    TcpStream::connect_timeout(&addr, budget).is_ok()
-}
-
-#[cfg(test)]
-fn wait_at(addr: std::net::SocketAddr, budget: Duration) -> bool {
-    let deadline = Instant::now() + budget;
-    loop {
-        if answers_at(addr) {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(POLL_FOR_LISTENER);
-    }
-}
-
-const POLL_FOR_LISTENER: Duration = Duration::from_millis(250);
 
 /// Takes the CA back out of the trust store and deletes its key.
 ///

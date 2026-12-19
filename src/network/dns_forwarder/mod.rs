@@ -531,85 +531,13 @@ fn network_fingerprint(isp: u32, best: Option<u32>, tunnel: bool) -> u64 {
 /// It also has to stop being the owner: the role is held until the process
 /// ends, and a process that serves nothing must not keep every other relay
 /// out.
-static HEARTBEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// How long the warm loop may be silent before the relay is considered not
-/// serving.
-///
-/// A pass is fifteen seconds of sleep plus its work, and that work opens with
-/// a PowerShell VPN check and runs probes with budgets of seconds each. Five
-/// minutes is a hundred times a pass - long enough that a slow machine is
-/// not mistaken for a dead one, short enough that a stalled relay gives the
-/// role up while the user is still looking at the problem.
-pub const HEARTBEAT_STALE_AFTER: Duration = Duration::from_secs(5 * 60);
-
-/// Stamps the heartbeat.
-pub fn heartbeat() {
-    HEARTBEAT.store(
-        crate::gate::now_unix(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-}
-
-/// How long ago the warm loop last went round.
-pub fn heartbeat_age() -> Duration {
-    let last = HEARTBEAT.load(std::sync::atomic::Ordering::Relaxed);
-    if last == 0 {
-        return Duration::ZERO;
-    }
-    Duration::from_secs(crate::gate::now_unix().saturating_sub(last))
-}
-
-/// Whether the warm loop has been silent for too long.
-pub fn heartbeat_stalled() -> bool {
-    heartbeat_stalled_after(HEARTBEAT_STALE_AFTER)
-}
-
-/// The same question, with the window of our own choosing.
-fn heartbeat_stalled_after(stale_after: Duration) -> bool {
-    heartbeat_is_stale(
-        HEARTBEAT.load(std::sync::atomic::Ordering::Relaxed),
-        crate::gate::now_unix(),
-        stale_after,
-    )
-}
-
-/// Whether a heartbeat this old is a stall.
-///
-/// A heartbeat of zero is a relay that has not gone round yet - not a stall.
-fn heartbeat_is_stale(last: u64, now: u64, stale_after: Duration) -> bool {
-    last != 0 && Duration::from_secs(now.saturating_sub(last)) > stale_after
-}
-
-/// Which step the warm pass is in, so a stall can be named instead of guessed.
-///
-/// The heartbeat only says "the loop stopped"; the step says *where*. Five
-/// minutes later the process is ended and the role freed either way, but the
-/// log now carries the answer to what hung.
-static WARM_STEP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-const WARM_STEPS: [&str; 10] = [
-    "старт",
-    "VPN и запись состояния",
-    "выбор интерфейса",
-    "резолверы",
-    "проба релея",
-    "проба своего прокси",
-    "пробы выходов",
-    "прямой маршрут и VPN",
-    "обновление лидера",
-    "ожидание следующего прохода",
-];
-
-fn warm_step(id: u8) {
-    WARM_STEP.store(id, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The step the loop was last seen in.
-pub fn warm_step_name() -> &'static str {
-    let i = WARM_STEP.load(std::sync::atomic::Ordering::Relaxed) as usize;
-    WARM_STEPS.get(i).copied().unwrap_or("неизвестно")
-}
+mod heartbeat;
+pub use heartbeat::{
+    heartbeat, heartbeat_age, heartbeat_stalled, warm_step_name, HEARTBEAT_STALE_AFTER,
+};
+#[cfg(test)]
+use heartbeat::{heartbeat_is_stale, WARM_STEP, WARM_STEPS};
+use heartbeat::warm_step;
 
 fn warm_forever() {
     let mut since_upstream = PROBE_HEALTHY_EVERY;
