@@ -56,7 +56,7 @@
         // First sight: taken from the end, old refusals ignored.
         let (off, hits) = refusals_in(&path, None);
         assert_eq!(hits, 0);
-        assert_eq!(off, fs::metadata(&path).unwrap().len());
+        assert_eq!(off, fs::metadata(&path).expect("metadata for test log").len());
         // Nothing appended: nothing found, offset unchanged.
         assert_eq!(refusals_in(&path, Some(off)), (off, 0));
         // Appended: found once, and only once.
@@ -333,11 +333,11 @@
         let _ = fs::remove_dir_all(&dir);
         let old = dir.join("20260101T000000");
         let new = dir.join("20260901T191103");
-        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&old).expect("create old test dir");
         // A pause, so the two folders cannot share a timestamp; and the names
         // sort the same way, which is the tie-break either way.
         std::thread::sleep(std::time::Duration::from_millis(40));
-        fs::create_dir_all(&new).unwrap();
+        fs::create_dir_all(&new).expect("create new test dir");
         assert_eq!(newest_session(&dir), Some(new));
         let _ = fs::remove_dir_all(&dir);
     }

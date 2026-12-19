@@ -9,7 +9,7 @@ use super::verdict::*;
 
 
     fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(s.parse().unwrap())
+        IpAddr::V4(s.parse().expect("valid IP literal"))
     }
 
     #[test]
@@ -234,7 +234,7 @@ use super::verdict::*;
     }"#;
 
     fn ip(s: &str) -> IpAddr {
-        s.parse().unwrap()
+        s.parse().expect("valid IP literal")
     }
 
     static ENDPOINTS_TESTS: Mutex<()> = Mutex::new(());
@@ -253,7 +253,7 @@ use super::verdict::*;
     /// must reject is anything that is not a public unicast address.
     #[test]
     fn feed_rejects_private_loopback_and_malformed_addresses() {
-        let (serial, addrs) = super::endpoints::parse_endpoints(FEED_SERIAL_10).unwrap();
+        let (serial, addrs) = super::endpoints::parse_endpoints(FEED_SERIAL_10).expect("valid feed fixture");
         assert_eq!(serial, 10);
         assert_eq!(
             addrs,
@@ -282,7 +282,7 @@ use super::verdict::*;
 
     #[test]
     fn builtin_endpoints_come_from_the_live_feed() {
-        let (_, live) = super::endpoints::parse_endpoints(FEED_SERIAL_10).unwrap();
+        let (_, live) = super::endpoints::parse_endpoints(FEED_SERIAL_10).expect("valid feed fixture");
         let builtin = super::endpoints::builtin_addrs();
         assert!(!builtin.is_empty());
         for addr in builtin {
@@ -293,7 +293,7 @@ use super::verdict::*;
     #[test]
     fn refreshed_addresses_are_used_and_expire_back_to_builtin() {
         let _guard = clear_endpoints();
-        let (_, live) = super::endpoints::parse_endpoints(FEED_SERIAL_10).unwrap();
+        let (_, live) = super::endpoints::parse_endpoints(FEED_SERIAL_10).expect("valid feed fixture");
         let builtin = super::endpoints::builtin_addrs();
 
         super::endpoints::apply(FEED_SERIAL_10, Instant::now());
@@ -406,7 +406,7 @@ use super::verdict::*;
         assert_eq!(classify(&[], &[v4("8.8.8.8")], &[]), Verdict::Unknown);
         assert_eq!(classify(&[v4("87.228.47.204")], &[], &[]), Verdict::Unknown);
         // An AAAA answer against an A-only reference says nothing.
-        let v6: IpAddr = "2a00:ab00:1233:26::50".parse::<IpAddr>().unwrap();
+        let v6: IpAddr = "2a00:ab00:1233:26::50".parse::<IpAddr>().expect("valid IPv6 literal");
         assert_eq!(
             classify(&[v6], &[v4("172.217.118.4")], &[]),
             Verdict::Unknown
@@ -736,11 +736,11 @@ use super::verdict::*;
             true,
         );
         if let Ok(mut g) = ANSWERS.lock() {
-            let entry = g.as_mut().unwrap().get_mut(&answer_key(&query).unwrap());
-            let entry = entry.unwrap();
+            let entry = g.as_mut().expect("cache map initialized").get_mut(&answer_key(&query).expect("valid answer key"));
+            let entry = entry.expect("cache entry present");
             entry.at = Instant::now() - Duration::from_secs(20);
         }
-        let (reply, _, _) = cached_answer(&query, false, true).unwrap();
+        let (reply, _, _) = cached_answer(&query, false, true).expect("cached answer present");
         assert_eq!(dns_client::answer_ttl(&reply), Some(40));
     }
 
@@ -763,8 +763,8 @@ use super::verdict::*;
                 true,
             );
             if let Ok(mut g) = ANSWERS.lock() {
-                let key = answer_key(&query).unwrap();
-                g.as_mut().unwrap().get_mut(&key).unwrap().at =
+                let key = answer_key(&query).expect("valid answer key");
+                g.as_mut().expect("cache map initialized").get_mut(&key).expect("cache entry present").at =
                     Instant::now() - ANSWER_TTL - Duration::from_secs(5);
             }
             assert!(cached_answer(&query, false, true).is_none(), "{}", name);
@@ -867,7 +867,7 @@ use super::verdict::*;
         remember_answer(&query, &genuine, "comss.one", Verdict::Passthrough, true);
 
         // The cache still holds the substitution...
-        let (cached, provider, verdict) = cached_answer(&query, false, true).unwrap();
+        let (cached, provider, verdict) = cached_answer(&query, false, true).expect("cached answer present");
         assert_eq!(provider, "geohide.ru");
         assert_eq!(verdict, Verdict::Substituted);
         assert_eq!(
@@ -877,7 +877,7 @@ use super::verdict::*;
 
         // ...and it is what goes out, not the genuine answer that just arrived.
         let fresh = (genuine, "comss.one", Verdict::Passthrough);
-        let (out, who, v) = prefer_substituted(&query, true, fresh).unwrap();
+        let (out, who, v) = prefer_substituted(&query, true, fresh).expect("substituted answer");
         assert_eq!((who, v), ("geohide.ru", Verdict::Substituted));
         assert_eq!(
             dns_client::answer_addrs(&out),
@@ -894,7 +894,7 @@ use super::verdict::*;
         let query = query_for(name, 2, false);
         let genuine = reply_for(name, 2, [172, 217, 115, 4]);
         let fresh = (genuine, "comss.one", Verdict::Passthrough);
-        let (_, who, v) = prefer_substituted(&query, true, fresh).unwrap();
+        let (_, who, v) = prefer_substituted(&query, true, fresh).expect("substituted answer");
         assert_eq!((who, v), ("comss.one", Verdict::Passthrough));
     }
 
@@ -917,8 +917,8 @@ use super::verdict::*;
         for i in 0..(MAX_CHOICE_ENTRIES + 50) {
             remember_choice((format!("host{}.example", i), 1), i, Verdict::Substituted);
         }
-        let guard = CHOICE.lock().unwrap();
-        let map = guard.as_ref().unwrap();
+        let guard = CHOICE.lock().expect("CHOICE lock");
+        let map = guard.as_ref().expect("map initialized");
         assert!(
             map.len() <= MAX_CHOICE_ENTRIES,
             "CHOICE cache must be bounded by MAX_CHOICE_ENTRIES, got {}",
@@ -935,8 +935,8 @@ use super::verdict::*;
             let reply = reply_for(&name, 1, [10, 0, 0, (i % 250) as u8]);
             remember_answer(&query, &reply, "test", Verdict::Substituted, false);
         }
-        let guard = ANSWERS.lock().unwrap();
-        let map = guard.as_ref().unwrap();
+        let guard = ANSWERS.lock().expect("ANSWERS lock");
+        let map = guard.as_ref().expect("map initialized");
         assert!(
             map.len() <= 512,
             "ANSWERS cache must be bounded by 512 entries, got {}",

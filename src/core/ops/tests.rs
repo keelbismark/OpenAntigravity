@@ -153,7 +153,7 @@ use super::worker::*;
         ctx.last = Some(full);
 
         let t = std::time::Instant::now();
-        let _ = settings_only_status(&ctx, ctx.last.clone().unwrap());
+        let _ = settings_only_status(&ctx, ctx.last.clone().expect("last status present"));
         let settings = t.elapsed();
 
         println!("Scan::System   {:?}", system);

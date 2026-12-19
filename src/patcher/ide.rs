@@ -583,7 +583,7 @@ fn patch_extension_js_at(ext_path: &Path) -> Result<bool, String> {
     obfstr::obfstr! {
         let p1_str = r#"const t=await ([A-Za-z_$][A-Za-z_$0-9.]*)\.UserStatus\.getUserStatus\(\);if\(!t\)return\[\];const n=\(0,([A-Za-z_$][A-Za-z_$0-9.]*)\)\(t,([A-Za-z_$][A-Za-z_$0-9.]*)\),\{email:([A-Za-z_$][A-Za-z_$0-9]*),name:([A-Za-z_$][A-Za-z_$0-9]*)\}=n;return""===([A-Za-z_$][A-Za-z_$0-9]*)\?\[\]:"#;
     }
-    let p1 = Regex::new(p1_str).unwrap();
+    let p1 = Regex::new(p1_str).map_err(|e| format!("ошибка шаблона патча: {e}"))?;
     let new_content = p1.replace(&content, |caps: &regex::Captures| {
         let ns = &caps[1];
         let p2 = &caps[2];

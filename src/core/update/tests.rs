@@ -184,7 +184,7 @@ use std::fs;
     fn test_baked_update_url() {
         let url = update_url();
         assert!(url.is_some(), "baked update url must not be empty");
-        assert!(url.unwrap().contains("version.json"));
+        assert!(url.expect("update URL present").contains("version.json"));
     }
 
     #[test]
@@ -213,11 +213,11 @@ use std::fs;
     fn test_unique_old_file_replacement_cycle() {
         let dir = std::env::temp_dir().join(format!("oag_test_repl_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).expect("create update test dir");
         let current = dir.join("app.exe");
         let new_bin = dir.join("app_new.exe");
-        fs::write(&current, b"version1").unwrap();
-        fs::write(&new_bin, b"version2").unwrap();
+        fs::write(&current, b"version1").expect("write current test binary");
+        fs::write(&new_bin, b"version2").expect("write new test binary");
 
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -227,8 +227,8 @@ use std::fs;
 
         assert!(fs::rename(&current, &old).is_ok());
         assert!(fs::copy(&new_bin, &current).is_ok());
-        assert_eq!(fs::read(&current).unwrap(), b"version2");
-        assert_eq!(fs::read(&old).unwrap(), b"version1");
+        assert_eq!(fs::read(&current).expect("read swapped binary"), b"version2");
+        assert_eq!(fs::read(&old).expect("read backup binary"), b"version1");
         assert!(fs::remove_file(&old).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -236,7 +236,7 @@ use std::fs;
     #[test]
     fn test_compute_and_verify_sha256() {
         let temp_file = std::env::temp_dir().join(format!("oag_test_sha_{}.bin", std::process::id()));
-        fs::write(&temp_file, b"Open Antigravity Update Test Payload").unwrap();
+        fs::write(&temp_file, b"Open Antigravity Update Test Payload").expect("write temp payload");
 
         // sha256 of "Open Antigravity Update Test Payload" is:
         // echo -n "Open Antigravity Update Test Payload" | sha256sum

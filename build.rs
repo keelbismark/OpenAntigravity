@@ -453,7 +453,7 @@ fn main() {
         relay, exits
     );
 
-    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+    if env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {
         let mut res = winres::WindowsResource::new();
         res.set_icon("icon.ico");
         res.set("FileDescription", "Open Antigravity");
@@ -482,7 +482,7 @@ fn main() {
         // x86_64-pc-windows-gnu`) — компилятор ресурсов требует rc.exe/windres,
         // которых на другой ОС нет; на обычной сборке под Windows ничего не меняет.
         if env::var_os("OAG_NO_RES").is_none() {
-            res.compile().unwrap();
+            res.compile().expect("failed to compile Windows resources");
         }
     }
 }

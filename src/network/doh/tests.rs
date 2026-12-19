@@ -6,11 +6,11 @@
             host: "dns.example",
             path: "/dns-query",
             addrs: &["203.0.113.1"],
-            dynamic_addrs: Some(|| vec!["198.51.100.7".parse::<IpAddr>().unwrap()]),
+            dynamic_addrs: Some(|| vec!["198.51.100.7".parse::<IpAddr>().expect("valid test IPv4")]),
         };
         assert_eq!(
             ep.addresses(),
-            vec!["198.51.100.7".parse::<IpAddr>().unwrap()]
+            vec!["198.51.100.7".parse::<IpAddr>().expect("valid test IPv4")]
         );
     }
 
@@ -22,7 +22,7 @@
             addrs: &["203.0.113.1", "bad-address"],
             dynamic_addrs: None,
         };
-        assert_eq!(ep.addresses(), vec!["203.0.113.1".parse::<IpAddr>().unwrap()]);
+        assert_eq!(ep.addresses(), vec!["203.0.113.1".parse::<IpAddr>().expect("valid test IPv4")]);
     }
 
     /// The rotation must not cost an address its turn: whatever the start, the
@@ -39,7 +39,7 @@
                 seen.dedup();
                 assert_eq!(seen.len(), n, "n={n} start={start}: an index repeated");
                 assert_eq!(
-                    *seen.last().unwrap(),
+                    *seen.last().expect("recorded at least one IP"),
                     n - 1,
                     "n={n} start={start}: out of range"
                 );
@@ -231,7 +231,7 @@
             s,
             buf,
             stream,
-            "127.0.0.1".parse().unwrap(),
+            "127.0.0.1".parse().expect("valid loopback IP"),
             Instant::now() + Duration::from_secs(5),
         )
     }
@@ -252,7 +252,7 @@
         script.extend_from_slice(&frame(FRAME_DATA, 0, 1, b"hello "));
         script.extend_from_slice(&frame(FRAME_DATA, FLAG_END_STREAM, 1, b"world"));
         let (out, written) = run(script);
-        assert_eq!(out.unwrap(), b"hello world");
+        assert_eq!(out.expect("decoded body"), b"hello world");
         // The server's SETTINGS must have been acknowledged.
         assert_eq!(written, frame(FRAME_SETTINGS, FLAG_ACK, 0, &[]));
     }
@@ -263,7 +263,7 @@
         script.extend_from_slice(&frame(FRAME_PING, 0, 0, &[1, 2, 3, 4, 5, 6, 7, 8]));
         script.extend_from_slice(&frame(FRAME_DATA, FLAG_END_STREAM, 1, b"ok"));
         let (out, written) = run(script);
-        assert_eq!(out.unwrap(), b"ok");
+        assert_eq!(out.expect("decoded body"), b"ok");
         assert!(written.ends_with(&[1, 2, 3, 4, 5, 6, 7, 8]));
     }
 
@@ -313,7 +313,7 @@
 
         // Nothing to read from the socket: all of it arrived in one piece.
         let mut s = scripted(Vec::new());
-        let answer = read_stream(&mut s, &mut buf, 3).unwrap();
+        let answer = read_stream(&mut s, &mut buf, 3).expect("stream answer");
         assert_eq!(answer.body, b"mine");
         assert!(!answer.last);
         assert_eq!(buf, expected_tail, "хвост после END_STREAM потерян");
@@ -334,9 +334,9 @@
         let mut s = scripted(script);
         s.max_read = usize::MAX;
         let mut buf = Vec::new();
-        assert_eq!(read_stream(&mut s, &mut buf, 1).unwrap().body, b"first");
+        assert_eq!(read_stream(&mut s, &mut buf, 1).expect("first answer").body, b"first");
         assert_eq!(s.pos, s.to_read.len(), "one read took everything");
-        assert_eq!(read_stream(&mut s, &mut buf, 3).unwrap().body, b"second");
+        assert_eq!(read_stream(&mut s, &mut buf, 3).expect("second answer").body, b"second");
         assert!(buf.is_empty());
     }
 
@@ -346,7 +346,7 @@
     fn frames_left_by_the_last_query_are_handled_first() {
         let mut buf = frame(FRAME_PING, 0, 0, &[1, 2, 3, 4, 5, 6, 7, 8]);
         let mut s = scripted(frame(FRAME_DATA, FLAG_END_STREAM, 5, b"ok"));
-        assert_eq!(read_stream(&mut s, &mut buf, 5).unwrap().body, b"ok");
+        assert_eq!(read_stream(&mut s, &mut buf, 5).expect("ok answer").body, b"ok");
         assert_eq!(
             s.written,
             frame(FRAME_PING, FLAG_ACK, 0, &[1, 2, 3, 4, 5, 6, 7, 8])
@@ -359,7 +359,7 @@
     fn goaway_covering_our_stream_still_delivers_the_answer() {
         let mut script = frame(FRAME_GOAWAY, 0, 0, &[0, 0, 0, 3, 0, 0, 0, 0]);
         script.extend_from_slice(&frame(FRAME_DATA, FLAG_END_STREAM, 3, b"ok"));
-        let answer = read_stream(&mut scripted(script), &mut Vec::new(), 3).unwrap();
+        let answer = read_stream(&mut scripted(script), &mut Vec::new(), 3).expect("scripted answer");
         assert_eq!(answer.body, b"ok");
         assert!(answer.last, "после GOAWAY соединение не возвращают в пул");
     }
@@ -466,7 +466,7 @@
             let got = dns_client::answer_addrs(&reply);
             assert!(!got.is_empty(), "{}: пустой ответ", name);
 
-            let reference = dns_client::resolve_a_via(name, "8.8.8.8".parse().unwrap(), 0)
+            let reference = dns_client::resolve_a_via(name, "8.8.8.8".parse().expect("valid DNS IP"), 0)
                 .expect("reference resolver");
             let ref16: Vec<[u8; 2]> = reference
                 .iter()
@@ -510,7 +510,7 @@
                 let reply = query_one(&Pool::new(), ep, ip, &q, Duration::from_secs(8))
                     .unwrap_or_else(|e| panic!("{} {}: {}", addr, name, e));
                 let got = dns_client::answer_addrs(&reply);
-                let reference = dns_client::resolve_a_via(name, "8.8.8.8".parse().unwrap(), 0)
+                let reference = dns_client::resolve_a_via(name, "8.8.8.8".parse().expect("valid DNS IP"), 0)
                     .expect("reference resolver");
                 let ref16: Vec<[u8; 2]> = reference
                     .iter()
@@ -557,7 +557,7 @@
         use crate::dns_client;
         use std::sync::atomic::Ordering::Relaxed;
         let ep = &crate::resolvers::DNS_AI;
-        let ips: Vec<IpAddr> = ep.addrs.iter().map(|a| a.parse().unwrap()).collect();
+        let ips: Vec<IpAddr> = ep.addrs.iter().map(|a| a.parse().expect("valid endpoint IP")).collect();
         assert!(ips.len() >= 2, "the point is two peer nodes");
         let resuming: Vec<IpAddr> = ips
             .iter()
@@ -623,8 +623,8 @@
                 TcpStream::connect_timeout(&SocketAddr::new(ip, 443), Duration::from_secs(5))
                     .unwrap_or_else(|e| panic!("{}: {}", ip, e));
             let mut sock = Bounded { sock, deadline };
-            let name = ServerName::try_from(ep.host.to_string()).unwrap();
-            let mut conn = ClientConnection::new(cfg.clone(), name).unwrap();
+            let name = ServerName::try_from(ep.host.to_string()).expect("valid server name");
+            let mut conn = ClientConnection::new(cfg.clone(), name).expect("TLS client connection");
             while conn.is_handshaking() {
                 conn.complete_io(&mut sock)
                     .unwrap_or_else(|e| panic!("{}: {}", ip, e));
@@ -640,8 +640,8 @@
                 &request_headers(ep.host, &path),
             ));
             let mut tls = rustls::Stream::new(&mut conn, &mut sock);
-            std::io::Write::write_all(&mut tls, &out).unwrap();
-            std::io::Write::flush(&mut tls).unwrap();
+            std::io::Write::write_all(&mut tls, &out).expect("write HTTP/2 frames");
+            std::io::Write::flush(&mut tls).expect("flush HTTP/2 frames");
             read_reply(&mut tls, &mut Vec::new(), 1, ip, deadline)
                 .unwrap_or_else(|f| panic!("{}", f.into_message()));
             conn.send_close_notify();
@@ -715,7 +715,7 @@
         );
 
         for (i, addr) in ep.addrs.iter().enumerate() {
-            let ip: IpAddr = addr.parse().unwrap();
+            let ip: IpAddr = addr.parse().expect("valid endpoint IP");
             if !node_resumes(ep, ip) {
                 println!("{}: узел не принимает даже свои билеты — пропущен", ip);
                 continue;
@@ -755,7 +755,7 @@
         use crate::dns_client;
         use std::sync::atomic::Ordering::Relaxed;
         let ep = &crate::resolvers::DNS_AI;
-        let ip: IpAddr = ep.addrs[0].parse().unwrap();
+        let ip: IpAddr = ep.addrs[0].parse().expect("valid endpoint IP");
         let pool = Pool::new();
 
         let txt_query = |name: &str, id: u16| {

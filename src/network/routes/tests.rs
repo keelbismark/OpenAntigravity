@@ -254,8 +254,8 @@
         s.penalised[Kind::Direct.index()] = Some(now + ms(180_000));
         s.penalised[Kind::Own.index()] = Some(now + ms(600_000));
         let order = order_with(&s, true, |_| true);
-        let own = order.iter().position(|k| *k == Kind::Own).unwrap();
-        let direct = order.iter().position(|k| *k == Kind::Direct).unwrap();
+        let own = order.iter().position(|k| *k == Kind::Own).expect("Own route in order");
+        let direct = order.iter().position(|k| *k == Kind::Direct).expect("Direct route in order");
         assert!(
             own < direct,
             "a benched direct must not lead a benched user proxy: {order:?}"
