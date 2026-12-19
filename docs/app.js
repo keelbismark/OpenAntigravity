@@ -10,24 +10,24 @@ const COMMANDS = {
 
 const NODE_INFO = {
   ide: {
-    kicker: "NODE / IDE & CLI",
+    kicker: "IDE и CLI",
     body: "Локальный патч переключает обращения Language Server и CLI к моделям на шлюз, сохраняя резервные копии оригинальных файлов.",
   },
   gate: {
-    kicker: "GATE / 127.65.71.1:443",
-    body: "Локальный loopback-шлюз принимает только целевые домены AI-моделей Google. Состояние роли удерживает один владелец (door.json).",
+    kicker: "Локальный шлюз (127.65.71.1:443)",
+    body: "Принимает только целевые домены AI-моделей Google. Роль единственного владельца фиксируется в door.json.",
   },
   proxy: {
-    kicker: "UPSTREAM / MULTI-PROXY RACING",
-    body: "Указанные вами HTTP/SOCKS5-узлы соревнуются по задержке (RTT). При сбое маршрут автоматически переключается на живой резерв.",
+    kicker: "Прокси",
+    body: "Указанные вами HTTP/SOCKS5-узлы соревнуются по задержке. При сбое маршрут переключается на живой резерв.",
   },
   google: {
-    kicker: "DEST / GOOGLE AI API",
-    body: "Запрос приходит в сервис Google через выбранный вами сервер, а живая активность и коды ответов видны в инспекторе.",
+    kicker: "Google",
+    body: "Запрос приходит в сервис Google через выбранный сервер. Коды ответов видны в инспекторе.",
   },
   direct: {
-    kicker: "BYPASS / SYSTEM DIRECT",
-    body: "Браузер, git, терминал и системные обновления идут напрямую через вашего провайдера без участия локального шлюза.",
+    kicker: "Прямой маршрут",
+    body: "Браузер, git, терминал и системные обновления идут напрямую через вашего провайдера.",
   },
 };
 
@@ -347,7 +347,7 @@ function applyRelease(data) {
   const chip = document.getElementById("release-version-chip");
   if (chip) chip.textContent = version;
 
-  document.title = `Open Antigravity ${version} — сетевой шлюз для Google Antigravity`;
+  document.title = `Open Antigravity ${version}: сетевой шлюз для Google Antigravity`;
 }
 
 async function syncRelease() {

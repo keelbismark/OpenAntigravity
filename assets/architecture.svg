@@ -1,40 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="220" viewBox="0 0 880 220" role="img" aria-labelledby="title desc">
-  <title id="title">Архитектура избирательной маршрутизации Open Antigravity</title>
-  <desc id="desc">Запросы редактора Antigravity проходят через локальный шлюз :443 и Multi-Proxy Racing к сервисам Google AI. Остальной трафик системы идёт напрямую.</desc>
-  <rect width="880" height="220" rx="6" fill="#0D0F12" stroke="#252A33"/>
-  <g font-family="ui-monospace, Consolas, monospace" font-size="11" letter-spacing="1.2">
-    <text x="40" y="38" fill="#7EB4FF">AI ROUTE · SELECTIVE</text>
-    <text x="40" y="148" fill="#8A96A6">SYSTEM TRAFFIC · UNTOUCHED</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="210" viewBox="0 0 880 210" role="img" aria-labelledby="title desc">
+  <title id="title">Архитектура маршрутизации Open Antigravity</title>
+  <desc id="desc">Запросы редактора Antigravity проходят через локальный шлюз :443 и выбранный прокси к сервисам Google. Остальной трафик системы идёт напрямую.</desc>
+  <rect width="880" height="210" rx="6" fill="#0E1014" stroke="#212730"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="12" font-weight="500">
+    <text x="40" y="38" fill="#7EB4FF">Запросы к моделям</text>
+    <text x="40" y="140" fill="#8A96A6">Остальной трафик</text>
   </g>
-  <line x1="40" y1="74" x2="824" y2="74" stroke="#7EB4FF" stroke-width="2"/>
-  <polygon points="816,68 828,74 816,80" fill="#7EB4FF"/>
-  <line x1="40" y1="180" x2="824" y2="180" stroke="#3B4454" stroke-width="1.5" stroke-dasharray="6 6"/>
-  <polygon points="816,174 828,180 816,186" fill="#8A96A6"/>
-  <line x1="40" y1="118" x2="840" y2="118" stroke="#252A33"/>
-  <g fill="#090B0E" stroke="#7EB4FF" stroke-width="1.5">
-    <rect x="32" y="66" width="16" height="16" rx="3"/>
-    <rect x="292" y="66" width="16" height="16" rx="3"/>
-    <rect x="556" y="66" width="16" height="16" rx="3"/>
-    <rect x="780" y="66" width="16" height="16" rx="3"/>
-  </g>
+  <line x1="40" y1="68" x2="824" y2="68" stroke="#7EB4FF" stroke-width="1.5"/>
+  <polygon points="816,63 828,68 816,73" fill="#7EB4FF"/>
+  <line x1="40" y1="170" x2="824" y2="170" stroke="#363F4E" stroke-width="1.5" stroke-dasharray="5 5"/>
+  <polygon points="816,165 828,170 816,175" fill="#8A96A6"/>
+  <line x1="40" y1="112" x2="840" y2="112" stroke="#212730"/>
   <g fill="#7EB4FF">
-    <circle cx="40" cy="74" r="3"/>
-    <circle cx="300" cy="74" r="3"/>
-    <circle cx="564" cy="74" r="3"/>
-    <circle cx="788" cy="74" r="3"/>
+    <circle cx="40" cy="68" r="4"/>
+    <circle cx="300" cy="68" r="4"/>
+    <circle cx="564" cy="68" r="4"/>
+    <circle cx="788" cy="68" r="4"/>
   </g>
-  <g fill="#090B0E" stroke="#3B4454" stroke-width="1.5">
-    <rect x="34" y="174" width="12" height="12" rx="2"/>
-    <rect x="782" y="174" width="12" height="12" rx="2"/>
+  <g fill="#0E1014" stroke="#363F4E" stroke-width="1.5">
+    <circle cx="40" cy="170" r="4"/>
+    <circle cx="788" cy="170" r="4"/>
   </g>
   <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF3">
-    <text x="40" y="104">Antigravity IDE / CLI</text>
-    <text x="300" y="104">Локальный шлюз :443</text>
-    <text x="564" y="104">Multi-Proxy Racing</text>
-    <text x="738" y="104">Google AI</text>
+    <text x="40" y="96">IDE и CLI</text>
+    <text x="300" y="96">Локальный шлюз :443</text>
+    <text x="564" y="96">Прокси</text>
+    <text x="758" y="96">Google</text>
   </g>
   <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="14" fill="#A6B0BD">
-    <text x="40" y="206">Браузер, git и остальные приложения</text>
-    <text x="730" y="206">Напрямую</text>
+    <text x="40" y="194">Браузер, git и система</text>
+    <text x="742" y="194">Напрямую</text>
   </g>
 </svg>

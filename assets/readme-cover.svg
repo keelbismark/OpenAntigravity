@@ -1,24 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="240" viewBox="0 0 880 240" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="220" viewBox="0 0 880 220" role="img" aria-labelledby="title desc">
   <title id="title">Open Antigravity</title>
-  <desc id="desc">Precision Signal Gate — портативный сетевой шлюз для Google Antigravity на Windows, Linux и SteamOS.</desc>
-  <rect width="880" height="240" rx="6" fill="#0D0F12" stroke="#252A33"/>
-  <path d="M36 32H844M36 208H844" stroke="#252A33"/>
-  <path d="M36 32H96" stroke="#7EB4FF" stroke-width="2.5"/>
-  <rect x="33" y="29" width="6" height="6" fill="#0D0F12" stroke="#3B4454"/>
-  <rect x="841" y="29" width="6" height="6" fill="#0D0F12" stroke="#3B4454"/>
-  <text x="36" y="72" fill="#7EB4FF" font-family="ui-monospace, Consolas, monospace" font-size="11" letter-spacing="1.8">WINDOWS · LINUX · STEAMOS · RUST</text>
-  <text x="36" y="132" fill="#E8EDF3" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.6">Open Antigravity</text>
-  <text x="36" y="172" fill="#A6B0BD" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="17">Только AI-трафик идёт через ваш прокси. Остальная система — напрямую.</text>
+  <desc id="desc">Сетевой шлюз для Google Antigravity на Windows, Linux и SteamOS.</desc>
+  <rect width="880" height="220" rx="6" fill="#0E1014" stroke="#212730"/>
+  <text x="44" y="88" fill="#E8EDF3" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="48" font-weight="700" letter-spacing="-1.4">Open Antigravity</text>
+  <text x="44" y="128" fill="#A6B0BD" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="17">Только AI-трафик идёт через ваш прокси. Остальная система — напрямую.</text>
+  <text x="44" y="166" fill="#8A96A6" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="14">Windows, Linux, SteamOS</text>
   <g transform="translate(612, 0)">
-    <line x1="0" y1="108" x2="226" y2="108" stroke="#7EB4FF" stroke-width="2"/>
-    <line x1="0" y1="146" x2="226" y2="146" stroke="#3B4454" stroke-width="1.5" stroke-dasharray="5 5"/>
-    <rect x="-8" y="100" width="16" height="16" rx="3" fill="#1B2738" stroke="#7EB4FF" stroke-width="1.5"/>
-    <rect x="76" y="100" width="16" height="16" rx="3" fill="#090B0E" stroke="#7EB4FF" stroke-width="1.5"/>
-    <rect x="160" y="100" width="16" height="16" rx="3" fill="#090B0E" stroke="#7EB4FF" stroke-width="1.5"/>
-    <circle cx="0" cy="108" r="3" fill="#7EB4FF"/>
-    <circle cx="84" cy="108" r="3" fill="#5BD18F"/>
-    <circle cx="168" cy="108" r="3" fill="#7EB4FF"/>
-    <polygon points="220,103 230,108 220,113" fill="#7EB4FF"/>
-    <polygon points="220,141 230,146 220,151" fill="#8A96A6"/>
+    <line x1="0" y1="98" x2="220" y2="98" stroke="#7EB4FF" stroke-width="1.5"/>
+    <line x1="0" y1="134" x2="220" y2="134" stroke="#363F4E" stroke-width="1.5" stroke-dasharray="5 5"/>
+    <circle cx="0" cy="98" r="4" fill="#7EB4FF"/>
+    <circle cx="88" cy="98" r="4" fill="#7EB4FF"/>
+    <circle cx="176" cy="98" r="4" fill="#7EB4FF"/>
+    <polygon points="214,93 226,98 214,103" fill="#7EB4FF"/>
+    <polygon points="214,129 226,134 214,139" fill="#8A96A6"/>
   </g>
 </svg>
