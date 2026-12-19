@@ -127,7 +127,7 @@ pub fn diagnose_on(addr: SocketAddr, err: &std::io::Error, proto: Proto) -> Caus
     if let Some(holder) = listener_holder(addr, proto) {
         return Cause::Held(holder);
     }
-    if excluded_ranges(proto)
+    if excluded_ranges_for(proto, addr.is_ipv6())
         .iter()
         .any(|(lo, hi)| (*lo..=*hi).contains(&addr.port()))
     {
@@ -142,10 +142,11 @@ pub fn diagnose_on(addr: SocketAddr, err: &std::io::Error, proto: Proto) -> Caus
             detail.push_str(&format!(" Резервация HTTP.sys: {reservation}."));
         }
         if detail.is_empty() {
-            detail.push_str(
-                " Держатель и резервация не найдены: остаются WFP-фильтр, \
-                 эксклюзивная привязка или динамический порт.",
-            );
+            let family = if addr.is_ipv6() { "ipv6" } else { "ipv4" };
+            detail.push_str(&format!(
+                " Держатель, urlacl и excludedportrange ({family}) пусты: остаются WFP-фильтр, \
+                 эксклюзивная привязка или динамический порт."
+            ));
         }
         return Cause::DeniedWithHint(detail);
     }
@@ -541,14 +542,22 @@ fn is_our_relay(_pid: u32, _name: Option<&str>) -> bool {
 }
 
 /// The port ranges Windows keeps from use for `proto`.
+/// Returns the Windows excluded port range containing `addr.port()`, if any.
+pub fn excluded_range_for(addr: SocketAddr, proto: Proto) -> Option<(u16, u16)> {
+    excluded_ranges_for(proto, addr.is_ipv6())
+        .into_iter()
+        .find(|(lo, hi)| (*lo..=*hi).contains(&addr.port()))
+}
+
 #[cfg(windows)]
-fn excluded_ranges(proto: Proto) -> Vec<(u16, u16)> {
+fn excluded_ranges_for(proto: Proto, is_ipv6: bool) -> Vec<(u16, u16)> {
+    let family = if is_ipv6 { "ipv6" } else { "ipv4" };
     let proto_arg = match proto {
         Proto::Tcp => "protocol=tcp",
         Proto::Udp => "protocol=udp",
     };
     let mut cmd = std::process::Command::new("netsh");
-    cmd.args(["int", "ipv4", "show", "excludedportrange", proto_arg]);
+    cmd.args(["int", family, "show", "excludedportrange", proto_arg]);
     crate::utils::bounded_output(
         crate::utils::no_window(&mut cmd),
         std::time::Duration::from_secs(5),
@@ -586,7 +595,7 @@ fn process_name(_pid: u32) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn excluded_ranges(_proto: Proto) -> Vec<(u16, u16)> {
+fn excluded_ranges_for(_proto: Proto, _is_ipv6: bool) -> Vec<(u16, u16)> {
     Vec::new()
 }
 

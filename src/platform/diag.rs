@@ -365,13 +365,10 @@ pub fn run_diagnostics() -> DiagReport {
     let listen_port = crate::proxy::port();
     let mut proxy_details = Vec::new();
 
+    let sock_addr = std::net::SocketAddr::from(([127, 0, 0, 1], listen_port));
     let proxy_online = {
-        let addr = format!("127.0.0.1:{}", listen_port);
         let start = Instant::now();
-        if let Ok(stream) = TcpStream::connect_timeout(
-            &addr.parse().unwrap_or_else(|_| "127.0.0.1:8080".parse().unwrap()),
-            Duration::from_millis(500),
-        ) {
+        if let Ok(stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(500)) {
             let _ = stream.set_nodelay(true);
             let ms = start.elapsed().as_millis();
             proxy_details.push(format!("Порт 127.0.0.1:{} слушается (ответ за {} мс)", listen_port, ms));
@@ -381,6 +378,18 @@ pub fn run_diagnostics() -> DiagReport {
         }
     };
 
+    let excluded_range = if !proxy_online {
+        crate::portcheck::excluded_range_for(sock_addr, crate::portcheck::Proto::Tcp)
+    } else {
+        None
+    };
+    if let Some((lo, hi)) = excluded_range {
+        proxy_details.push(format!(
+            "Порт {} попал в исключённый диапазон Windows (Hyper-V/WinNAT): {lo}–{hi}",
+            listen_port
+        ));
+    }
+
     proxy_details.push(format!(
         "Фоновый процесс: {}",
         if is_running { "Активен" } else { "Не запущен" }
@@ -388,24 +397,33 @@ pub fn run_diagnostics() -> DiagReport {
 
     let proxy_status = if proxy_online {
         DiagStatus::Ok
-    } else if is_running {
+    } else if is_running || excluded_range.is_some() {
         DiagStatus::Warn
     } else {
         DiagStatus::Info
     };
 
     let port_conflict = !proxy_online && is_running;
+    let fix = if excluded_range.is_some() {
+        Some(AutoFixAction::RestartWinNat)
+    } else if port_conflict {
+        Some(AutoFixAction::FreePort)
+    } else {
+        None
+    };
     items.push(DiagItem {
         category: "Локальный сервис",
         name: "Локальный прокси".to_string(),
         status: proxy_status,
         summary: if proxy_online {
             format!("Активен на порту {}", listen_port)
+        } else if let Some((lo, hi)) = excluded_range {
+            format!("Порт {} зарезервирован ({lo}–{hi})", listen_port)
         } else {
             format!("Остановлен (порт {})", listen_port)
         },
         details: proxy_details,
-        fix: if port_conflict { Some(AutoFixAction::FreePort) } else { None },
+        fix,
     });
 
     // 4. DNS-обход

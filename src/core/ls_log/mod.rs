@@ -533,6 +533,8 @@ pub struct ModelTurnEvent {
     pub method: String,
     pub status: TurnStatus,
     pub response_id: Option<String>,
+    pub detail: Option<String>,
+    pub verify_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -654,6 +656,16 @@ pub fn inspect_recent_activity(paths: &[PathBuf], max_events: usize) -> Activity
                 "loadCodeAssist".to_string()
             };
             let response_id = extract_response_id(line);
+            let (detail, verify_url) = if status == TurnStatus::Refusal400 {
+                let snippet: String = line.trim().chars().take(180).collect();
+                let url = extract_google_verify_url(line);
+                (
+                    if snippet.is_empty() { None } else { Some(snippet) },
+                    url,
+                )
+            } else {
+                (None, None)
+            };
 
             events.push(ModelTurnEvent {
                 time_hms,
@@ -662,6 +674,8 @@ pub fn inspect_recent_activity(paths: &[PathBuf], max_events: usize) -> Activity
                 method,
                 status,
                 response_id,
+                detail,
+                verify_url,
             });
         }
     }
@@ -782,6 +796,24 @@ fn newest_verification(
         }
     }
     best
+}
+
+fn extract_google_verify_url(line: &str) -> Option<String> {
+    let bytes = line.as_bytes();
+    let lower = line.to_ascii_lowercase();
+    let lb = lower.as_bytes();
+    let mut from = 0usize;
+    while let Some(off) = find(&lb[from..], b"validation") {
+        let key = from + off;
+        from = key + 1;
+        let Some(value_at) = url_value_start(lb, key) else {
+            continue;
+        };
+        if let Some(url) = read_value(bytes, value_at).filter(|u| is_google_page(u)) {
+            return Some(url);
+        }
+    }
+    None
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {

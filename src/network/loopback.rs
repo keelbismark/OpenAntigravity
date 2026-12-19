@@ -493,6 +493,56 @@ mod tests {
         );
     }
 
+    /// Simulates 20 sequential relay/watchdog restarts with PID handoffs,
+    /// abrupt owner deaths, stale claims, and corrupt mid-write snapshots.
+    /// Zero sleep calls: clock ticks and liveness are deterministic.
+    #[test]
+    fn twenty_restart_door_handoffs_keep_ownership_clean() {
+        let mut now: u64 = 10_000;
+        for cycle in 0u64..20 {
+            let old_pid = 1000 + cycle * 2;
+            let new_pid = old_pid + 1;
+            let claim_old = format!("{{\"pid\":{old_pid},\"at\":{now}}}");
+
+            // While the outgoing owner is alive and inside DOOR_FRESH, the
+            // incoming process yields instead of fighting for the bind.
+            assert!(
+                door_claim_is_live(&claim_old, now + 3, DOOR_FRESH, |p| p == old_pid),
+                "cycle {cycle}: live old owner should hold the door"
+            );
+
+            // Halfway through the restarts, simulate abrupt death (dead PID);
+            // the other half simulates a clock expiry or truncated JSON file.
+            match cycle % 3 {
+                0 => assert!(
+                    !door_claim_is_live(&claim_old, now + 3, DOOR_FRESH, |_| false),
+                    "cycle {cycle}: dead old owner must yield immediately"
+                ),
+                1 => assert!(
+                    !door_claim_is_live(&claim_old, now + DOOR_FRESH, DOOR_FRESH, |p| p == old_pid),
+                    "cycle {cycle}: expired claim must yield"
+                ),
+                _ => assert!(
+                    !door_claim_is_live("{\"pid\":", now + 1, DOOR_FRESH, |_| true),
+                    "cycle {cycle}: truncated door.json must not block takeover"
+                ),
+            }
+
+            // New owner writes its fresh claim and takes ownership cleanly.
+            now += 5;
+            let claim_new = format!("{{\"pid\":{new_pid},\"at\":{now}}}");
+            assert!(
+                door_claim_is_live(&claim_new, now, DOOR_FRESH, |p| p == new_pid),
+                "cycle {cycle}: new owner claim must be live immediately"
+            );
+            assert!(
+                !door_claim_is_live(&claim_new, now, DOOR_FRESH, |p| p == old_pid),
+                "cycle {cycle}: stale old PID must not validate new owner's claim"
+            );
+            now += 5;
+        }
+    }
+
     #[test]
     fn both_gate_hosts_use_the_shared_loopback_address() {
         for (host, ip) in HOSTS {
