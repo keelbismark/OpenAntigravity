@@ -8,9 +8,87 @@ use eframe::egui::{self, CornerRadius, Sense, Stroke};
 
 use super::theme;
 
-/// A clean, tactile toggle switch with high-contrast active state and smooth animation.
+/// Subtle elliptical radial wash anchored at top-left (18%, 0%) of a band.
+/// Clamped via ray-box intersection so zero pixels bleed past `rect`.
+pub fn top_wash_shape(rect: egui::Rect, color: egui::Color32, peak_alpha: f32) -> egui::Shape {
+    if rect.width() <= 1.0 || rect.height() <= 1.0 || peak_alpha <= 0.001 {
+        return egui::Shape::Noop;
+    }
+
+    let center = egui::pos2(rect.left() + rect.width() * 0.18, rect.top());
+    let rx = (rect.width() * 0.85).max(320.0);
+    let ry = (rect.height() * 1.15).max(120.0);
+    let segments: usize = 36;
+    let ring_fracs: [f32; 3] = [0.35, 0.70, 1.0];
+    let uv = egui::epaint::WHITE_UV;
+
+    let falloff = |t: f32| {
+        let u = (1.0 - t.clamp(0.0, 1.0)).max(0.0);
+        color.gamma_multiply(peak_alpha * u * u)
+    };
+
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv,
+        color: falloff(0.0),
+    });
+
+    // Compute ray distance to rect boundary for each angle in 0..=PI.
+    let mut max_t_by_seg = Vec::with_capacity(segments + 1);
+    for s in 0..=segments {
+        let angle = std::f32::consts::PI * (s as f32 / segments as f32);
+        let dx = angle.cos();
+        let dy = angle.sin();
+        let r_ellipse = 1.0 / ((dx / rx) * (dx / rx) + (dy / ry) * (dy / ry)).sqrt();
+
+        let mut d_box = f32::INFINITY;
+        if dx > 1e-6 {
+            d_box = d_box.min((rect.right() - center.x) / dx);
+        } else if dx < -1e-6 {
+            d_box = d_box.min((rect.left() - center.x) / dx);
+        }
+        if dy > 1e-6 {
+            d_box = d_box.min((rect.bottom() - center.y) / dy);
+        }
+        let limit_t = (d_box.max(0.0) / r_ellipse).clamp(0.0, 1.0);
+        max_t_by_seg.push((dx * r_ellipse, dy * r_ellipse, limit_t));
+    }
+
+    for &frac in &ring_fracs {
+        for &(ex, ey, limit_t) in &max_t_by_seg {
+            let t = frac * limit_t;
+            let pos = egui::pos2(center.x + ex * t, center.y + ey * t);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos,
+                uv,
+                color: falloff(t),
+            });
+        }
+    }
+
+    let stride = (segments + 1) as u32;
+    for s in 0..(segments as u32) {
+        mesh.indices.extend_from_slice(&[0, 1 + s, 1 + s + 1]);
+    }
+    for r in 0..(ring_fracs.len() as u32 - 1) {
+        let r0 = 1 + r * stride;
+        let r1 = r0 + stride;
+        for s in 0..(segments as u32) {
+            let a = r0 + s;
+            let b = r0 + s + 1;
+            let c = r1 + s;
+            let d = r1 + s + 1;
+            mesh.indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+
+    egui::Shape::mesh(mesh)
+}
+
+/// Crisp compact desktop toggle switch (34×18, flat track, no drop shadow).
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, enabled: bool) -> egui::Response {
-    let size = egui::vec2(38.0, 20.0);
+    let size = egui::vec2(34.0, 18.0);
     let sense = if enabled {
         Sense::click()
     } else {
@@ -25,71 +103,40 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, enabled: bool) -> egui::Response
 
     if ui.is_rect_visible(rect) {
         let rect = pressed_rect(rect, press_amount(ui.ctx(), &resp));
-        let how = theme::ease(ui.ctx(), resp.id, *on, 0.15);
+        let how = theme::ease(ui.ctx(), resp.id, *on, 0.14);
         let hover = theme::ease(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.10);
 
-        let track_off = theme::SUNKEN;
+        let track_off = theme::ELEVATED;
         let track_on = if enabled {
             theme::OK
         } else {
-            theme::OK.gamma_multiply(0.4)
+            theme::OK.gamma_multiply(0.45)
         };
-        let track = egui::Color32::from_rgb(
-            egui::lerp((track_off.r() as f32)..=(track_on.r() as f32), how) as u8,
-            egui::lerp((track_off.g() as f32)..=(track_on.g() as f32), how) as u8,
-            egui::lerp((track_off.b() as f32)..=(track_on.b() as f32), how) as u8,
-        );
+        let track = lerp_color(track_off, track_on, how);
 
-        let knob_off = theme::MUTED;
+        let knob_off = theme::SUBTLE;
         let knob_on = if enabled {
-            egui::Color32::WHITE
+            theme::CHROME
         } else {
-            theme::MUTED.gamma_multiply(0.7)
+            theme::MUTED
         };
-        let knob = egui::Color32::from_rgb(
-            egui::lerp((knob_off.r() as f32)..=(knob_on.r() as f32), how) as u8,
-            egui::lerp((knob_off.g() as f32)..=(knob_on.g() as f32), how) as u8,
-            egui::lerp((knob_off.b() as f32)..=(knob_on.b() as f32), how) as u8,
-        );
+        let knob = lerp_color(knob_off, knob_on, how);
 
-        let stroke_off = if hover > 0.01 {
-            theme::LINE.gamma_multiply(1.0 + 0.3 * hover)
-        } else {
-            theme::LINE
-        };
-        let stroke_on = if hover > 0.01 {
-            theme::OK.gamma_multiply(1.1)
-        } else {
-            theme::OK
-        };
-        let stroke_color = egui::Color32::from_rgb(
-            egui::lerp((stroke_off.r() as f32)..=(stroke_on.r() as f32), how) as u8,
-            egui::lerp((stroke_off.g() as f32)..=(stroke_on.g() as f32), how) as u8,
-            egui::lerp((stroke_off.b() as f32)..=(stroke_on.b() as f32), how) as u8,
-        );
+        let stroke_off = lerp_color(theme::LINE_STRONG, theme::MUTED, hover);
+        let stroke_color = lerp_color(stroke_off, track_on, how);
 
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(10), track);
+        painter.rect_filled(rect, CornerRadius::same(9), track);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(10),
+            CornerRadius::same(9),
             Stroke::new(1.0, stroke_color),
             egui::StrokeKind::Inside,
         );
 
-        let r = rect.height() / 2.0 - 2.5;
-        let cx = egui::lerp((rect.left() + r + 2.5)..=(rect.right() - r - 2.5), how);
-        let center = egui::pos2(cx, rect.center().y);
-
-        // Subtle drop shadow under active knob for depth
-        if how > 0.1 {
-            painter.circle_filled(
-                egui::pos2(center.x, center.y + 0.8),
-                r,
-                egui::Color32::from_black_alpha((35.0 * how) as u8),
-            );
-        }
-        painter.circle_filled(center, r, knob);
+        let r = rect.height() / 2.0 - 3.0;
+        let cx = egui::lerp((rect.left() + r + 3.0)..=(rect.right() - r - 3.0), how);
+        painter.circle_filled(egui::pos2(cx, rect.center().y), r, knob);
     }
 
     if enabled {
@@ -99,24 +146,33 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, enabled: bool) -> egui::Response
     }
 }
 
-/// A crisp status indicator dot.
-#[allow(dead_code)]
+/// Plain flat status dot (no glowing halo) bound strictly to live state.
 pub fn pulsing_dot(ui: &mut egui::Ui, color: egui::Color32, active: bool) {
-    let size = egui::vec2(12.0, 12.0);
+    let size = egui::vec2(10.0, 12.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let center = rect.center();
         if active {
-            painter.circle_filled(center, 5.0, color.gamma_multiply(0.25));
-            painter.circle_filled(center, 3.5, color);
+            painter.circle_filled(center, 3.0, color);
         } else {
-            painter.circle_filled(center, 3.0, color.gamma_multiply(0.4));
+            painter.circle_stroke(center, 2.6, Stroke::new(1.2, color));
         }
     }
 }
 
-/// Clean section header in subtle uppercase.
+/// Draws a crisp 1px horizontal hairline across the exact available width.
+pub fn full_hairline(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().line_segment(
+            [rect.left_center(), rect.right_center()],
+            Stroke::new(1.0, color),
+        );
+    }
+}
+
+/// Quiet sentence-case Russian section title (no shouting uppercase eyebrows).
 pub fn section_header(ui: &mut egui::Ui, text: &str) {
     ui.label(
         egui::RichText::new(text)
@@ -127,15 +183,37 @@ pub fn section_header(ui: &mut egui::Ui, text: &str) {
 }
 
 /// Compact app toolbar: system UI font, version and install mode on one line.
+#[cfg(test)]
 pub fn identity_header(ui: &mut egui::Ui, version: &str, mode: &str, tooltip: &str) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Open Antigravity").size(17.0).strong().color(theme::TEXT));
-        ui.label(egui::RichText::new(version).size(11.0).color(theme::MUTED));
+        ui.label(egui::RichText::new("Open Antigravity").size(15.0).strong().color(theme::TEXT));
+        ui.label(egui::RichText::new(version).size(11.0).monospace().color(theme::SUBTLE));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(mode).size(11.0).color(theme::MUTED))
+            ui.label(egui::RichText::new(mode).size(11.0).color(theme::SUBTLE))
                 .on_hover_text(tooltip);
         });
     });
+}
+
+/// Loads the bundled 64x64 RGBA logo once per egui Context for the header mark.
+pub fn app_logo(ui: &mut egui::Ui, size: f32) {
+    let tex_id = egui::Id::new("oag_header_logo");
+    let texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(tex_id));
+    let handle = match texture {
+        Some(h) => Some(h),
+        None => crate::gui::icon::window_icon().map(|ico| {
+            let img = egui::ColorImage::from_rgba_unmultiplied(
+                [ico.width as usize, ico.height as usize],
+                &ico.rgba,
+            );
+            let h = ui.ctx().load_texture("oag_logo", img, egui::TextureOptions::LINEAR);
+            ui.ctx().data_mut(|d| d.insert_temp(tex_id, h.clone()));
+            h
+        }),
+    };
+    if let Some(h) = handle {
+        ui.add(egui::Image::new(&h).fit_to_exact_size(egui::vec2(size, size)).corner_radius(CornerRadius::same(4)));
+    }
 }
 
 /// Unified vector icons — renders consistently across OSes without emojis or tofu squares.
@@ -148,11 +226,10 @@ pub enum Icon {
     Copy,
     Trash,
     Update,
-    Plus,
     Cross,
     Bolt,
-    Gateway,
     Check,
+    Play,
 }
 
 /// Paints a crisp vector icon inside a target rect.
@@ -257,10 +334,6 @@ pub fn paint_icon(
             painter.line_segment([egui::pos2(cx + 3.0, top + 4.0), egui::pos2(cx, top + 1.0)], stroke);
             painter.line_segment([egui::pos2(left + 2.0, bottom - 1.0), egui::pos2(right - 2.0, bottom - 1.0)], stroke);
         }
-        Icon::Plus => {
-            painter.line_segment([egui::pos2(cx - 3.5, cy), egui::pos2(cx + 3.5, cy)], stroke);
-            painter.line_segment([egui::pos2(cx, cy - 3.5), egui::pos2(cx, cy + 3.5)], stroke);
-        }
         Icon::Cross => {
             painter.line_segment([egui::pos2(cx - 3.0, cy - 3.0), egui::pos2(cx + 3.0, cy + 3.0)], stroke);
             painter.line_segment([egui::pos2(cx - 3.0, cy + 3.0), egui::pos2(cx + 3.0, cy - 3.0)], stroke);
@@ -278,22 +351,91 @@ pub fn paint_icon(
                 painter.line_segment([pts[i], pts[(i + 1) % pts.len()]], stroke);
             }
         }
-        Icon::Gateway => {
-            let r1 = egui::Rect::from_min_max(egui::pos2(left + 1.0, cy - 4.5), egui::pos2(right - 1.0, cy - 1.0));
-            let r2 = egui::Rect::from_min_max(egui::pos2(left + 1.0, cy + 1.0), egui::pos2(right - 1.0, cy + 4.5));
-            painter.rect_stroke(r1, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
-            painter.rect_stroke(r2, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
-            painter.circle_filled(egui::pos2(left + 3.0, cy - 2.7), 1.0, color);
-            painter.circle_filled(egui::pos2(left + 3.0, cy + 2.7), 1.0, color);
-        }
         Icon::Check => {
             painter.line_segment([egui::pos2(left + 2.0, cy + 0.5), egui::pos2(cx - 0.5, bottom - 2.0)], stroke);
             painter.line_segment([egui::pos2(cx - 0.5, bottom - 2.0), egui::pos2(right - 1.5, top + 2.0)], stroke);
         }
+        Icon::Play => {
+            let pts = vec![
+                egui::pos2(left + 3.0, top + 2.0),
+                egui::pos2(right - 2.0, cy),
+                egui::pos2(left + 3.0, bottom - 2.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
     }
 }
 
-/// A clean button with optional vector icon and hover state.
+/// Borderless button with soft hover fill — removes wireframe clutter on secondary actions.
+pub fn flat_btn(
+    ui: &mut egui::Ui,
+    icon: Option<Icon>,
+    text: &str,
+    text_size: f32,
+) -> egui::Response {
+    let font_id = egui::FontId::proportional(text_size);
+    let galley_meas = ui.painter().layout_no_wrap(text.to_string(), font_id.clone(), theme::MUTED);
+    let icon_w = if icon.is_some() { 12.0 + 5.0 } else { 0.0 };
+    let pad_x = 7.0;
+    let pad_y = 4.0;
+    let desired = egui::vec2(
+        galley_meas.size().x + icon_w + pad_x * 2.0,
+        galley_meas.size().y + pad_y * 2.0,
+    );
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let rect = pressed_rect(rect, press_amount(ui.ctx(), &resp));
+        let hover_t = theme::ease(ui.ctx(), resp.id.with("fbtn_h"), resp.hovered(), 0.12);
+        if hover_t > 0.01 {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(theme::RADIUS_SMALL),
+                theme::ELEVATED.gamma_multiply(hover_t),
+            );
+        }
+        let col = lerp_color(theme::MUTED, theme::TEXT, hover_t);
+        let start_x = rect.left() + pad_x;
+        if let Some(ic) = icon {
+            if let Icon::Refresh { spin: true } = ic {
+                ui.ctx().request_repaint();
+            }
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(start_x + 6.0, rect.center().y),
+                egui::vec2(12.0, 12.0),
+            );
+            paint_icon(ui.painter(), icon_rect, ic, col, ui.input(|i| i.time));
+        }
+        let galley = ui.painter().layout_no_wrap(text.to_string(), font_id, col);
+        let text_pos = egui::pos2(start_x + icon_w, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text_pos, galley, col);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Compact square icon action button (keeps list rows uncluttered and gives paths width).
+pub fn icon_btn(ui: &mut egui::Ui, icon: Icon, tooltip: &str, enabled: bool) -> egui::Response {
+    let size = egui::vec2(26.0, 26.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let rect = pressed_rect(rect, press_amount(ui.ctx(), &resp));
+        let hover_t = theme::ease(ui.ctx(), resp.id.with("ibtn_h"), resp.hovered() && enabled, 0.12);
+        let fill = lerp_color(egui::Color32::TRANSPARENT, theme::ELEVATED, hover_t);
+        ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_SMALL), fill);
+        let base_col = if enabled { theme::MUTED } else { theme::LINE_STRONG };
+        let col = lerp_color(base_col, theme::TEXT, hover_t);
+        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(13.0, 13.0));
+        paint_icon(ui.painter(), icon_rect, icon, col, ui.input(|i| i.time));
+    }
+    let resp = resp.on_hover_text(tooltip);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Quiet bordered button for deliberate secondary controls inside forms.
 pub fn btn(
     ui: &mut egui::Ui,
     icon: Option<Icon>,
@@ -303,7 +445,7 @@ pub fn btn(
 ) -> egui::Response {
     let font_id = egui::FontId::proportional(text_size);
     let galley_meas = ui.painter().layout_no_wrap(text.to_string(), font_id.clone(), theme::TEXT);
-    let icon_w = if icon.is_some() { 13.0 + 6.0 } else { 0.0 };
+    let icon_w = if icon.is_some() { 12.0 + 6.0 } else { 0.0 };
     let pad_x = 10.0;
     let pad_y = 5.0;
     let mut desired = egui::vec2(
@@ -320,8 +462,8 @@ pub fn btn(
         let rect = pressed_rect(rect, press_amount(ui.ctx(), &resp));
         let painter = ui.painter();
         let hover_t = theme::ease(ui.ctx(), resp.id.with("btn_h"), resp.hovered(), 0.12);
-        let fill = lerp_color(theme::SUNKEN, theme::ACCENT_SUBTLE, hover_t);
-        let stroke_color = lerp_color(theme::LINE, theme::LINE.gamma_multiply(1.4), hover_t);
+        let fill = lerp_color(theme::SUNKEN, theme::ELEVATED, hover_t);
+        let stroke_color = lerp_color(theme::LINE_STRONG, theme::LINE_STRONG.gamma_multiply(1.35), hover_t);
 
         painter.rect(
             rect,
@@ -333,7 +475,7 @@ pub fn btn(
 
         let content_width = galley_meas.size().x + icon_w;
         let start_x = rect.center().x - content_width / 2.0;
-        let icon_col = lerp_color(theme::MUTED, egui::Color32::WHITE, hover_t);
+        let icon_col = lerp_color(theme::MUTED, theme::TEXT, hover_t);
         let text_col = lerp_color(theme::TEXT, egui::Color32::WHITE, hover_t);
 
         if let Some(ic) = icon {
@@ -341,8 +483,8 @@ pub fn btn(
                 ui.ctx().request_repaint();
             }
             let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(start_x + 6.5, rect.center().y),
-                egui::vec2(13.0, 13.0),
+                egui::pos2(start_x + 6.0, rect.center().y),
+                egui::vec2(12.0, 12.0),
             );
             paint_icon(painter, icon_rect, ic, icon_col, ui.input(|i| i.time));
         }
@@ -366,52 +508,7 @@ pub fn show_icon(ui: &mut egui::Ui, icon: Icon, color: egui::Color32, size: f32)
     }
 }
 
-/// A compact status/metric chip (e.g. Bolt with "38 мс", Gateway with "127.0.0.1:45318") with smooth hover animation.
-pub fn metric_chip(ui: &mut egui::Ui, icon: Option<Icon>, text: &str) -> egui::Response {
-    let font_id = egui::FontId::proportional(11.5);
-    let galley_meas = ui.painter().layout_no_wrap(text.to_string(), font_id.clone(), theme::MUTED);
-    let icon_w = if icon.is_some() { 12.0 + 5.0 } else { 0.0 };
-    let padding = egui::vec2(8.0, 3.5);
-    let desired_size = egui::vec2(
-        galley_meas.size().x + icon_w + padding.x * 2.0,
-        galley_meas.size().y + padding.y * 2.0,
-    );
-    let (rect, resp) = ui.allocate_exact_size(desired_size, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let rect = pressed_rect(rect, press_amount(ui.ctx(), &resp));
-        let painter = ui.painter();
-        let hover_t = theme::ease(ui.ctx(), resp.id.with("chip_h"), resp.hovered(), 0.12);
-        let fill = lerp_color(theme::SUNKEN, theme::ACCENT_SUBTLE, hover_t);
-        let stroke_color = lerp_color(theme::LINE, theme::LINE.gamma_multiply(1.3), hover_t);
-
-        painter.rect(
-            rect,
-            CornerRadius::same(theme::RADIUS_SMALL),
-            fill,
-            Stroke::new(1.0, stroke_color),
-            egui::StrokeKind::Inside,
-        );
-
-        let icon_col = lerp_color(theme::MUTED, theme::TEXT, hover_t);
-        let text_col = lerp_color(theme::MUTED, theme::TEXT, hover_t);
-
-        let start_x = rect.left() + padding.x;
-        if let Some(ic) = icon {
-            let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(start_x + 6.0, rect.center().y),
-                egui::vec2(12.0, 12.0),
-            );
-            paint_icon(painter, icon_rect, ic, icon_col, ui.input(|i| i.time));
-        }
-
-        let galley = painter.layout_no_wrap(text.to_string(), font_id, text_col);
-        let text_pos = egui::pos2(start_x + icon_w, rect.top() + padding.y);
-        painter.galley(text_pos, galley, text_col);
-    }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A styled profile selection pill with smooth hover and active state animations.
+/// Calm profile chip: subtle tinted fill + accent hairline when selected (no blinding slab).
 pub fn profile_pill(
     ui: &mut egui::Ui,
     name: &str,
@@ -430,14 +527,14 @@ pub fn profile_pill(
         let hover_t = theme::ease(ui.ctx(), resp.id.with("pill_h"), resp.hovered() && enabled, 0.12);
         let active_t = theme::ease(ui.ctx(), resp.id.with("pill_a"), is_selected, 0.15);
 
-        let unselected_fill = lerp_color(theme::SUNKEN, theme::ACCENT_SUBTLE, hover_t);
-        let fill = lerp_color(unselected_fill, theme::ACCENT, active_t);
+        let unselected_fill = lerp_color(theme::SUNKEN, theme::ELEVATED, hover_t);
+        let fill = lerp_color(unselected_fill, theme::ACCENT_SUBTLE, active_t);
 
-        let unselected_stroke = lerp_color(theme::LINE, theme::LINE.gamma_multiply(1.4), hover_t);
+        let unselected_stroke = lerp_color(theme::LINE, theme::LINE_STRONG, hover_t);
         let stroke_col = lerp_color(unselected_stroke, theme::ACCENT, active_t);
 
-        let unselected_text = lerp_color(theme::TEXT, egui::Color32::WHITE, hover_t);
-        let text_col = lerp_color(unselected_text, theme::BG, active_t);
+        let unselected_text = lerp_color(theme::MUTED, theme::TEXT, hover_t);
+        let text_col = lerp_color(unselected_text, theme::ACCENT, active_t);
 
         ui.painter().rect(
             rect,
@@ -447,7 +544,6 @@ pub fn profile_pill(
             egui::StrokeKind::Inside,
         );
 
-        // Layout with text_col so the rendered glyphs carry the dynamic color (black on white when active)
         let galley = ui.painter().layout_no_wrap(name.to_string(), font_id, text_col);
         let text_pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(text_pos, galley, text_col);
@@ -460,64 +556,107 @@ pub fn profile_pill(
     }
 }
 
-/// Recessed segmented navigation dock (`segmented-field-menu` pattern) backed
-/// by native egui buttons for focus, keyboard navigation and truncation.
+/// Flat native action button (no fake-glass rim highlights or glow).
+pub fn beveled_cta(
+    ui: &mut egui::Ui,
+    text: &str,
+    is_primary: bool,
+    min_size: egui::Vec2,
+    enabled: bool,
+) -> egui::Response {
+    let font_id = egui::FontId::proportional(12.5);
+    let galley_meas = ui.painter().layout_no_wrap(text.to_string(), font_id.clone(), theme::TEXT);
+    let desired = egui::vec2(
+        (galley_meas.size().x + 24.0).max(min_size.x),
+        min_size.y,
+    );
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(desired, sense);
+    if ui.is_rect_visible(rect) {
+        let rect = pressed_rect(rect, press_amount(ui.ctx(), &resp));
+        let hover_t = theme::ease(ui.ctx(), resp.id.with("bcta_h"), resp.hovered() && enabled, 0.12);
+        let painter = ui.painter();
+
+        let (fill, stroke_col, text_col) = if !enabled {
+            (theme::ELEVATED, theme::LINE, theme::SUBTLE)
+        } else if is_primary {
+            let f = lerp_color(theme::ACCENT, theme::ACCENT_HOVER, hover_t);
+            (f, f, theme::CHROME)
+        } else {
+            let f = lerp_color(theme::CARD, theme::ELEVATED, hover_t);
+            let s = lerp_color(theme::LINE_STRONG, theme::MUTED, hover_t);
+            (f, s, theme::TEXT)
+        };
+
+        painter.rect(
+            rect,
+            CornerRadius::same(theme::RADIUS_SMALL),
+            fill,
+            Stroke::new(1.0, stroke_col),
+            egui::StrokeKind::Inside,
+        );
+        let galley = painter.layout_no_wrap(text.to_string(), font_id, text_col);
+        let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
+        painter.galley(pos, galley, text_col);
+    }
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Full-bleed bottom-underlined tabs (Linear / Vercel style) backed by native egui buttons.
 pub fn navigation_tabs<T: PartialEq + Copy>(
     ui: &mut egui::Ui,
     current: &mut T,
     options: &[(T, &str)],
 ) -> bool {
     let mut changed = false;
-    let gap = 2.0;
-    let pad = 3_i8;
     let count = options.len().max(1) as f32;
-    egui::Frame::new()
-        .fill(theme::SUNKEN)
-        .stroke(Stroke::new(1.0, theme::LINE))
-        .corner_radius(CornerRadius::same(theme::RADIUS))
-        .inner_margin(egui::Margin::same(pad))
-        .show(ui, |ui| {
-            let width = ((ui.available_width() - gap * (count - 1.0)) / count).max(1.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (value, label) in options {
-                    let selected = *current == *value;
-                    let button = egui::Button::new(
-                        egui::RichText::new(*label).size(12.5).color(if selected {
-                            theme::ACCENT
-                        } else {
-                            theme::MUTED
-                        }),
-                    )
-                    .selected(selected)
-                    .truncate()
-                    .fill(if selected {
-                        theme::CARD
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
-                    .stroke(if selected {
-                        Stroke::new(1.0, theme::LINE_STRONG)
-                    } else {
-                        Stroke::NONE
-                    })
-                    .corner_radius(CornerRadius::same(theme::RADIUS_SMALL));
-                    if ui
-                        .add_sized(egui::vec2(width, 28.0), button)
-                        .on_hover_text(*label)
-                        .clicked()
-                        && !selected
-                    {
-                        *current = *value;
-                        changed = true;
-                    }
-                }
-            });
-        });
+    let width = (ui.available_width() / count).max(1.0);
+    let mut active_rect = None;
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (value, label) in options {
+            let selected = *current == *value;
+            let button = egui::Button::new(
+                egui::RichText::new(*label).size(12.5).color(if selected {
+                    theme::TEXT
+                } else {
+                    theme::SUBTLE
+                }),
+            )
+            .selected(selected)
+            .truncate()
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::ZERO);
+            let resp = ui.add_sized(egui::vec2(width, 34.0), button).on_hover_text(*label);
+            if selected {
+                active_rect = Some(resp.rect);
+            }
+            if resp.clicked() && !selected {
+                *current = *value;
+                changed = true;
+            }
+        }
+    });
+
+    if let Some(r) = active_rect {
+        let inset = 14.0_f32.min(r.width() * 0.18);
+        let y = r.bottom() - 1.0;
+        ui.painter().line_segment(
+            [egui::pos2(r.left() + inset, y), egui::pos2(r.right() - inset, y)],
+            Stroke::new(2.0, theme::ACCENT),
+        );
+    }
     changed
 }
 
-/// Compact live routing thread (`IDE → Шлюз → Прокси → AI`, plus untouched system line).
+/// Borderless two-track route diagram straight on the panel surface.
+/// Plain Russian labels, no nested card box, no glow halos, no duplicate metadata.
 pub fn route_strip(
     ui: &mut egui::Ui,
     active: bool,
@@ -525,7 +664,7 @@ pub fn route_strip(
     proxy_label: &str,
     state_color: egui::Color32,
 ) {
-    let height = 46.0;
+    let height = 56.0;
     let width = ui.available_width().max(220.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     if !ui.is_rect_visible(rect) {
@@ -533,53 +672,74 @@ pub fn route_strip(
     }
 
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(theme::RADIUS_SMALL),
-        theme::SUNKEN,
-        Stroke::new(1.0, theme::LINE),
-        egui::StrokeKind::Inside,
-    );
+    let act_t = theme::ease(ui.ctx(), ui.id().with("route_topo_act"), active, 0.18);
+    let line_col = lerp_color(theme::LINE_STRONG, state_color, act_t);
+    let node_col = lerp_color(theme::SUBTLE, state_color, act_t);
 
-    let act_t = theme::ease(ui.ctx(), ui.id().with("route_strip_state"), active, 0.18);
-    let route_col = lerp_color(theme::LINE_STRONG, state_color, act_t);
-    let core_col = lerp_color(theme::SUBTLE, state_color, act_t);
-    let pad_x = 28.0;
-    let y_ai = rect.top() + 17.0;
+    let pad_x = 24.0;
     let x0 = rect.left() + pad_x;
     let x3 = rect.right() - pad_x;
     let step = (x3 - x0) / 3.0;
     let xs = [x0, x0 + step, x0 + step * 2.0, x3];
+    let y_ai = rect.top() + 8.0;
 
-    painter.line_segment([egui::pos2(xs[0], y_ai), egui::pos2(xs[3], y_ai)], Stroke::new(1.5, route_col));
+    painter.line_segment(
+        [egui::pos2(xs[0], y_ai), egui::pos2(xs[3], y_ai)],
+        Stroke::new(1.2, line_col),
+    );
 
     let port_text = format!(":{port}");
-    let labels = ["IDE", port_text.as_str(), proxy_label, "AI"];
-    let label_font = egui::FontId::monospace(10.0);
+    let labels = ["IDE и CLI", port_text.as_str(), proxy_label, "Google"];
+    let label_font = egui::FontId::proportional(11.0);
+    let mono_font = egui::FontId::monospace(10.5);
     for (i, &x) in xs.iter().enumerate() {
         let center = egui::pos2(x, y_ai);
-        let box_rect = egui::Rect::from_center_size(center, egui::vec2(10.0, 10.0));
-        let box_fill = if active && i == 1 {
-            theme::ACCENT_SUBTLE
+        if active {
+            painter.circle_filled(center, 3.2, node_col);
         } else {
-            theme::BG
-        };
-        painter.rect(
-            box_rect,
-            CornerRadius::same(2),
-            box_fill,
-            Stroke::new(1.2, route_col),
-            egui::StrokeKind::Inside,
-        );
-        painter.circle_filled(center, 2.0, core_col);
+            painter.circle_filled(center, 3.2, theme::STAGE);
+            painter.circle_stroke(center, 3.2, Stroke::new(1.2, node_col));
+        }
+        let font = if i == 1 { mono_font.clone() } else { label_font.clone() };
         painter.text(
-            egui::pos2(x, rect.bottom() - 8.0),
+            egui::pos2(x, y_ai + 15.0),
             egui::Align2::CENTER_CENTER,
             labels[i],
-            label_font.clone(),
-            if active { theme::MUTED } else { theme::SUBTLE },
+            font,
+            if active && i == 2 {
+                theme::TEXT
+            } else {
+                theme::MUTED
+            },
         );
     }
+
+    // Direct bypass dashed line
+    let y_sys = rect.bottom() - 15.0;
+    let mut dx = x0;
+    while dx < x3 - 4.0 {
+        let seg_end = (dx + 4.0).min(x3 - 4.0);
+        painter.line_segment(
+            [egui::pos2(dx, y_sys), egui::pos2(seg_end, y_sys)],
+            Stroke::new(1.0, theme::LINE_STRONG),
+        );
+        dx += 8.0;
+    }
+    let sys_font = egui::FontId::proportional(10.5);
+    painter.text(
+        egui::pos2(x0, rect.bottom() - 3.0),
+        egui::Align2::LEFT_CENTER,
+        "Остальной трафик",
+        sys_font.clone(),
+        theme::SUBTLE,
+    );
+    painter.text(
+        egui::pos2(x3, rect.bottom() - 3.0),
+        egui::Align2::RIGHT_CENTER,
+        "напрямую",
+        sys_font,
+        theme::SUBTLE,
+    );
 }
 
 /// How far a pressed control has been compressed, 0.0..=1.0. The same eased
@@ -605,18 +765,6 @@ pub fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
         egui::lerp((a.b() as f32)..=(b.b() as f32), t).round() as u8,
         egui::lerp((a.a() as f32)..=(b.a() as f32), t).round() as u8,
     )
-}
-
-/// A compact status line; colour belongs to the state dot, not a decorative pill.
-pub fn badge(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
-    let font = egui::FontId::proportional(11.5);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, theme::MUTED);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(galley.size().x + 14.0, 21.0), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        ui.painter().circle_filled(egui::pos2(rect.left() + 3.0, rect.center().y), 3.0, color);
-        let pos = egui::pos2(rect.left() + 13.0, rect.center().y - galley.size().y / 2.0);
-        ui.painter().galley(pos, galley, theme::MUTED);
-    }
 }
 
 /// Room reserved on the right of a row for its switch: the 42 px control plus
@@ -646,20 +794,6 @@ pub fn switch_row(
         });
     });
     changed
-}
-
-/// A titled block. Everything on the main screen lives in one of these.
-pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(theme::CARD)
-        .corner_radius(CornerRadius::same(theme::RADIUS))
-        .inner_margin(egui::Margin::same(14))
-        .stroke(Stroke::new(1.0, theme::CARD_BORDER))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            add(ui)
-        })
-        .inner
 }
 
 /// Renders a modern latency monitor / sparkline chart.
@@ -789,45 +923,6 @@ pub fn latency_chart(
     }
 }
 
-/// The one filled button per screen — the action the user came to press.
-/// A primary desktop action, distinct from success and warning states.
-pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
-    let btn = egui::Button::new(
-        egui::RichText::new(text)
-            .color(if enabled { theme::BG } else { theme::MUTED })
-            .size(14.0)
-            .strong(),
-    )
-    .fill(if enabled {
-        theme::ACCENT
-    } else {
-        theme::SUNKEN
-    })
-    .stroke(if enabled {
-        Stroke::NONE
-    } else {
-        Stroke::new(1.0, theme::LINE)
-    })
-    .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
-    .min_size(egui::vec2(0.0, 36.0));
-
-    ui.add_enabled(enabled, btn)
-}
-
-/// A quiet outlined button: everything that is not *the* action.
-pub fn ghost(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let btn = egui::Button::new(
-        egui::RichText::new(text)
-            .color(theme::TEXT)
-            .size(12.5),
-    )
-    .fill(theme::SUNKEN)
-    .stroke(Stroke::new(1.0, theme::LINE))
-    .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
-    .min_size(egui::vec2(0.0, 28.0));
-    ui.add(btn)
-}
-
 /// Small grey explanatory text — the line under a switch that says what it does.
 pub fn hint(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).color(theme::MUTED).size(12.5));
@@ -935,5 +1030,37 @@ mod tests {
         assert!((down.height() - 38.8).abs() < 0.01, "{down:?}");
         assert_eq!(down.center(), rect.center(), "squeeze is centered");
         assert_eq!(pressed_rect(rect, 2.0), down, "press is clamped to 1");
+    }
+
+    #[test]
+    fn top_wash_stays_inside_its_band_and_handles_degenerate_rects() {
+        let empty = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(0.0, 120.0));
+        assert!(matches!(top_wash_shape(empty, theme::OK, 0.10), egui::Shape::Noop));
+
+        let normal = egui::Rect::from_min_size(egui::pos2(0.0, 80.0), egui::vec2(520.0, 134.0));
+        assert!(matches!(top_wash_shape(normal, theme::OK, 0.0), egui::Shape::Noop));
+
+        let shape = top_wash_shape(normal, theme::OK, 0.10);
+        let egui::Shape::Mesh(mesh) = shape else {
+            panic!("expected a radial gradient mesh");
+        };
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
+        assert!(mesh.vertices[0].color.a() > 0, "center vertex carries tint");
+        for v in &mesh.vertices {
+            assert!(
+                v.pos.x >= normal.left() - 0.01
+                    && v.pos.x <= normal.right() + 0.01
+                    && v.pos.y >= normal.top() - 0.01
+                    && v.pos.y <= normal.bottom() + 0.01,
+                "vertex escaped band rect: {:?} outside {:?}",
+                v.pos,
+                normal
+            );
+        }
+        assert!(
+            mesh.vertices.iter().all(|v| v.color.a() <= mesh.vertices[0].color.a()),
+            "alpha must decay monotonically from center"
+        );
     }
 }

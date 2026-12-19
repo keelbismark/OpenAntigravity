@@ -359,7 +359,7 @@ impl App {
     fn start_auto_update(&mut self, info: &crate::update::UpdateInfo, ctx: &egui::Context) {
         self.auto_update_progress = Some(crate::update::UpdateProgress::Downloading {
             percent: 0,
-            text: "Подготовка...".to_string(),
+            text: "Подготовка…".to_string(),
         });
         let info_clone = info.clone();
         let tx = self.auto_update_tx.clone();
@@ -375,7 +375,7 @@ impl App {
             .ok();
     }
 
-    /// The "новая версия" banner with one-click auto-update.
+    /// Flat full-bleed update strip integrated into the top chrome band.
     fn update_banner(&mut self, ui: &mut egui::Ui) {
         let Some(rel) = self.update.clone() else { return };
         let ctx = ui.ctx().clone();
@@ -383,200 +383,92 @@ impl App {
         if let Some(progress) = self.auto_update_progress.clone() {
             match progress {
                 crate::update::UpdateProgress::Downloading { percent, text } => {
-                    let frame = egui::Frame::NONE
-                        .fill(theme::CARD)
-                        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .inner_margin(egui::Margin::symmetric(12, 8));
-                    frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            widgets::show_icon(ui, widgets::Icon::Refresh { spin: true }, theme::ACCENT, 14.0);
-                            ui.label(
-                                egui::RichText::new(format!("Загрузка обновления v{}: {}", rel.display_version(), text))
-                                    .color(theme::TEXT)
-                                    .size(12.5),
-                            );
-                        });
-                        ui.add_space(4.0);
-                        let fraction = (percent as f32 / 100.0).clamp(0.0, 1.0);
-                        ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                    ui.horizontal(|ui| {
+                        widgets::show_icon(ui, widgets::Icon::Refresh { spin: true }, theme::ACCENT, 13.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Загрузка v{}: {text}",
+                                rel.display_version()
+                            ))
+                            .color(theme::TEXT)
+                            .size(12.0),
+                        );
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(5.0);
+                    let fraction = (percent as f32 / 100.0).clamp(0.0, 1.0);
+                    ui.add(egui::ProgressBar::new(fraction).desired_height(6.0).show_percentage());
                 }
                 crate::update::UpdateProgress::Verifying => {
-                    let frame = egui::Frame::NONE
-                        .fill(theme::CARD)
-                        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .inner_margin(egui::Margin::symmetric(12, 8));
-                    frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            widgets::show_icon(ui, widgets::Icon::Refresh { spin: true }, theme::ACCENT, 14.0);
-                            ui.label(
-                                egui::RichText::new("Проверка контрольной суммы (SHA-256)...")
-                                    .color(theme::TEXT)
-                                    .size(12.5),
-                            );
-                        });
+                    ui.horizontal(|ui| {
+                        widgets::show_icon(ui, widgets::Icon::Refresh { spin: true }, theme::ACCENT, 13.0);
+                        ui.label(
+                            egui::RichText::new("Проверка SHA-256…")
+                                .color(theme::TEXT)
+                                .size(12.0),
+                        );
                     });
-                    ui.add_space(8.0);
                 }
                 crate::update::UpdateProgress::Extracting => {
-                    let frame = egui::Frame::NONE
-                        .fill(theme::CARD)
-                        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .inner_margin(egui::Margin::symmetric(12, 8));
-                    frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            widgets::show_icon(ui, widgets::Icon::Refresh { spin: true }, theme::ACCENT, 14.0);
-                            ui.label(
-                                egui::RichText::new("Распаковка и подготовка новой версии...")
-                                    .color(theme::TEXT)
-                                    .size(12.5),
-                            );
-                        });
+                    ui.horizontal(|ui| {
+                        widgets::show_icon(ui, widgets::Icon::Refresh { spin: true }, theme::ACCENT, 13.0);
+                        ui.label(
+                            egui::RichText::new("Распаковка обновления…")
+                                .color(theme::TEXT)
+                                .size(12.0),
+                        );
                     });
-                    ui.add_space(8.0);
                 }
                 crate::update::UpdateProgress::Restarting => {
-                    let frame = egui::Frame::NONE
-                        .fill(theme::OK.gamma_multiply(0.2))
-                        .stroke(egui::Stroke::new(1.0, theme::OK))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .inner_margin(egui::Margin::symmetric(12, 8));
-                    frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            widgets::show_icon(ui, widgets::Icon::Check, theme::OK, 14.0);
-                            ui.label(
-                                egui::RichText::new("Обновление установлено! Перезапуск...")
-                                    .color(theme::TEXT)
-                                    .size(12.5)
-                                    .strong(),
-                            );
-                        });
+                    ui.horizontal(|ui| {
+                        widgets::show_icon(ui, widgets::Icon::Check, theme::OK, 13.0);
+                        ui.label(
+                            egui::RichText::new("Обновление установлено, перезапуск…")
+                                .color(theme::OK)
+                                .size(12.0),
+                        );
                     });
-                    ui.add_space(8.0);
                 }
                 crate::update::UpdateProgress::Failed(err) => {
-                    let frame = egui::Frame::NONE
-                        .fill(theme::BAD.gamma_multiply(0.15))
-                        .stroke(egui::Stroke::new(1.0, theme::BAD))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .inner_margin(egui::Margin::symmetric(12, 8));
-                    frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            widgets::show_icon(ui, widgets::Icon::Cross, theme::BAD, 14.0);
-                            ui.label(
-                                egui::RichText::new(format!("Ошибка обновления: {err}"))
-                                    .color(theme::BAD)
-                                    .size(12.0),
-                            );
-                            if ui.button("Скачать вручную").clicked() {
+                    ui.horizontal_wrapped(|ui| {
+                        widgets::show_icon(ui, widgets::Icon::Cross, theme::BAD, 13.0);
+                        ui.label(
+                            egui::RichText::new(format!("Ошибка обновления: {err}"))
+                                .color(theme::BAD)
+                                .size(11.5),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::flat_btn(ui, None, "Скрыть", 11.5).clicked() {
+                                self.auto_update_progress = None;
+                            }
+                            if widgets::flat_btn(ui, None, "Открыть релиз", 11.5).clicked() {
                                 if let Some(url) = rel.landing_url() {
                                     crate::utils::open_url(url);
                                 }
                             }
-                            if ui.button("Скрыть").clicked() {
-                                self.auto_update_progress = None;
-                            }
                         });
                     });
-                    ui.add_space(8.0);
                 }
             }
             return;
         }
 
-        let frame = egui::Frame::NONE
-            .fill(theme::CARD)
-            .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-            .inner_margin(egui::Margin::symmetric(12, 6));
-
-        frame.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                // Right side action buttons rendered first in right_to_left so they occupy their needed space cleanly
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(
-                        egui::Button::new(
-                            egui::RichText::new("Обновить сейчас")
-                                .color(egui::Color32::BLACK)
-                                .strong()
-                                .size(12.0),
-                        )
-                        .fill(theme::OK)
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .min_size(egui::vec2(120.0, 26.0)),
-                    ).clicked() {
-                        self.start_auto_update(&rel, &ctx);
-                    }
-
-                    if ui.add(
-                        egui::Button::new(
-                            egui::RichText::new("Что нового?")
-                                .color(theme::MUTED)
-                                .size(11.5),
-                        )
-                        .fill(egui::Color32::TRANSPARENT),
-                    ).clicked() {
-                        self.show_changelog_modal = true;
-                    }
-
-                    if ui.add(
-                        egui::Button::new(
-                            egui::RichText::new("Обзор")
-                                .color(theme::MUTED)
-                                .size(11.5),
-                        )
-                        .fill(egui::Color32::TRANSPARENT),
-                    ).clicked() {
-                        if let Some(url) = rel.landing_url() {
-                            crate::utils::open_url(url);
-                        }
-                    }
-
-                    // Left side title, version and release notes preview inside the remaining horizontal space
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        widgets::show_icon(ui, widgets::Icon::Update, theme::ACCENT, 14.0);
-                        let ver_label = ui.label(
-                            egui::RichText::new(format!("Доступна новая версия v{}", rel.display_version()))
-                                .color(theme::TEXT)
-                                .size(12.5)
-                                .strong(),
-                        );
-                        if let Some(notes) = &rel.notes {
-                            let trimmed = notes.trim();
-                            if !trimmed.is_empty() {
-                                ver_label.on_hover_text(trimmed);
-                                let first_line = trimmed.lines().next().unwrap_or("").trim();
-                                // Clean up redundant repeated version string if present in notes
-                                let cleaned_line = first_line
-                                    .strip_prefix(&format!("Open Antigravity v{}", rel.display_version()))
-                                    .or_else(|| first_line.strip_prefix(&format!("v{}", rel.display_version())))
-                                    .map(|s| s.trim())
-                                    .unwrap_or(first_line);
-
-                                if !cleaned_line.is_empty() {
-                                    let preview = if cleaned_line.chars().count() > 32 {
-                                        let truncated: String = cleaned_line.chars().take(30).collect();
-                                        format!("({truncated}...)")
-                                    } else {
-                                        format!("({cleaned_line})")
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(preview)
-                                            .color(theme::MUTED)
-                                            .size(11.5),
-                                    ).on_hover_text(trimmed);
-                                }
-                            }
-                        }
-                    });
-                });
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("Доступна версия {}", rel.display_version()))
+                    .color(theme::TEXT)
+                    .size(12.0),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::beveled_cta(ui, "Обновить", true, egui::vec2(82.0, 26.0), true)
+                    .clicked()
+                {
+                    self.start_auto_update(&rel, &ctx);
+                }
+                if widgets::flat_btn(ui, None, "Изменения", 11.5).clicked() {
+                    self.show_changelog_modal = true;
+                }
             });
         });
-        ui.add_space(8.0);
     }
 
     /// Re-launches this exe elevated and closes the current window.
@@ -850,7 +742,7 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 crate::platform::notify::send(
                     "Open Antigravity",
-                    "Идёт установка обновления. Пожалуйста, подождите завершения...",
+                    "Идёт установка обновления. Пожалуйста, подождите завершения…",
                 );
             } else {
                 self.tray_items = None;
@@ -923,18 +815,12 @@ impl eframe::App for App {
         // paints only as far down as the contents reach, and the rest of the
         // window shows eframe's clear colour instead — a visible seam across the
         // window wherever the screen is shorter than it is.
-        const MARGIN_X: f32 = 16.0;
-        const MARGIN_TOP: f32 = 14.0;
-        const MARGIN_BOTTOM: f32 = 18.0;
         let avail = ui.available_size();
-        let frame = egui::Frame::central_panel(&ui.style().clone()).inner_margin(egui::Margin {
-            left: MARGIN_X as i8,
-            right: MARGIN_X as i8,
-            top: MARGIN_TOP as i8,
-            bottom: MARGIN_BOTTOM as i8,
-        });
+        let frame = egui::Frame::central_panel(&ui.style().clone())
+            .fill(theme::BG)
+            .inner_margin(egui::Margin::ZERO);
         frame.show(ui, |ui| {
-            ui.set_min_height(avail.y - MARGIN_TOP - MARGIN_BOTTOM);
+            ui.set_min_size(avail);
             main_view::view(self, ui);
         });
 

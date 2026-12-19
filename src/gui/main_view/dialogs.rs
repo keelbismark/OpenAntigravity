@@ -1,14 +1,10 @@
-//! Modal dialogs: Path override dialog and Changelog modal.
+//! Modal dialogs: manual install path and release changelog.
 
 use eframe::egui;
 
 use crate::gui::widgets;
 use crate::gui::{theme, App};
 use crate::ops::Cmd;
-
-// ---------------------------------------------------------------------------
-// Path Dialog Modal
-// ---------------------------------------------------------------------------
 
 pub fn path_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(mut text) = app.path_dialog.take() else {
@@ -22,28 +18,36 @@ pub fn path_dialog(app: &mut App, ctx: &egui::Context) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.set_min_width(400.0);
+            ui.set_min_width(380.0);
             widgets::hint(
                 ui,
-                "Укажите путь к каталогу установки Antigravity IDE или CLI. \
-                 Можно указать любой вложенный каталог — корень будет обнаружен автоматически.",
+                "Укажите папку установки Antigravity IDE или CLI. Подойдёт любая вложенная папка.",
             );
             ui.add_space(8.0);
             ui.add(
                 egui::TextEdit::singleline(&mut text)
                     .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(8, 6))
                     .hint_text("C:\\Users\\...\\Programs\\Antigravity или /home/..."),
             );
             if let Some(err) = &app.path_dialog_error {
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(err).color(theme::BAD).size(12.5));
+                ui.label(egui::RichText::new(err).color(theme::BAD).size(12.0));
             }
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if widgets::primary(ui, "Добавить", !text.trim().is_empty()).clicked() {
+                if widgets::beveled_cta(
+                    ui,
+                    "Добавить",
+                    true,
+                    egui::vec2(96.0, 30.0),
+                    !text.trim().is_empty(),
+                )
+                .clicked()
+                {
                     submit = true;
                 }
-                if widgets::ghost(ui, "Отмена").clicked() {
+                if widgets::flat_btn(ui, None, "Отмена", 12.0).clicked() {
                     keep_open = false;
                 }
             });
@@ -84,95 +88,49 @@ pub fn changelog_dialog(app: &mut App, ctx: &egui::Context) {
     let mut trigger_update = false;
     let mut open_browser = false;
 
-    egui::Window::new(format!("Что нового в версии {}", rel.display_version()))
+    egui::Window::new(format!("Изменения в {}", rel.display_version()))
         .collapsible(false)
         .resizable(true)
-        .default_width(520.0)
-        .default_height(380.0)
-        .min_width(380.0)
-        .min_height(260.0)
+        .default_width(480.0)
+        .default_height(360.0)
+        .min_width(360.0)
+        .min_height(240.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                widgets::show_icon(ui, widgets::Icon::Update, theme::ACCENT, 18.0);
                 ui.label(
                     egui::RichText::new(format!("Open Antigravity v{}", rel.display_version()))
-                        .size(16.0)
+                        .size(14.5)
                         .strong()
                         .color(theme::TEXT),
                 );
                 if let Some(date) = &rel.date {
-                    ui.label(egui::RichText::new(format!("от {date}")).size(12.0).color(theme::MUTED));
+                    ui.label(egui::RichText::new(date).size(11.5).color(theme::SUBTLE));
                 }
             });
 
-            ui.add_space(6.0);
-
-            // Mode & SHA-256 badges
-            ui.horizontal(|ui| {
-                let mode_label = if crate::portable::enabled() {
-                    "Сборка: Портативная"
+            if let Some(hash) = rel.expected_sha256() {
+                let short_hash = if hash.len() > 16 {
+                    format!("{}…{}", &hash[..8], &hash[hash.len() - 8..])
                 } else {
-                    "Сборка: Установленная"
+                    hash.to_string()
                 };
-                let mode_badge = egui::Frame::NONE
-                    .fill(theme::SUNKEN)
-                    .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                    .inner_margin(egui::Margin::symmetric(8, 4));
-                mode_badge.show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(mode_label)
-                            .size(11.0)
-                            .color(theme::MUTED),
-                    );
-                });
-                if let Some(hash) = rel.expected_sha256() {
-                    let short_hash = if hash.len() > 16 {
-                        format!("{}...{}", &hash[..8], &hash[hash.len() - 8..])
-                    } else {
-                        hash.to_string()
-                    };
-                    let badge = egui::Frame::NONE
-                        .fill(theme::SUNKEN)
-                        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .inner_margin(egui::Margin::symmetric(8, 4));
-                    badge.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            widgets::show_icon(ui, widgets::Icon::Check, theme::OK, 12.0);
-                            ui.label(
-                                egui::RichText::new(format!("SHA-256: {short_hash}"))
-                                    .size(11.0)
-                                    .color(theme::MUTED),
-                            )
-                            .on_hover_text(format!("Полная контрольная сумма:\n{hash}\n\nЦелостность файла проверяется перед установкой."));
-                        });
-                    });
-                } else {
-                    let badge = egui::Frame::NONE
-                        .fill(theme::SUNKEN)
-                        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL))
-                        .inner_margin(egui::Margin::symmetric(8, 4));
-                    badge.show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new("SHA-256: динамическая проверка")
-                                .size(11.0)
-                                .color(theme::MUTED),
-                        );
-                    });
-                }
-            });
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(format!("SHA-256: {short_hash}"))
+                        .size(11.0)
+                        .monospace()
+                        .color(theme::SUBTLE),
+                )
+                .on_hover_text(format!("Контрольная сумма: {hash}"));
+            }
 
             ui.add_space(8.0);
-            ui.separator();
+            widgets::full_hairline(ui, theme::LINE);
             ui.add_space(8.0);
 
-            // Scrollable changelog notes
             egui::ScrollArea::vertical()
-                .max_height(240.0)
+                .max_height(230.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if let Some(notes) = &rel.notes {
@@ -182,60 +140,81 @@ pub fn changelog_dialog(app: &mut App, ctx: &egui::Context) {
                                 ui.add_space(6.0);
                                 ui.label(
                                     egui::RichText::new(content)
-                                        .size(13.0)
-                                        .strong()
-                                        .color(theme::ACCENT),
-                                );
-                                ui.add_space(2.0);
-                            } else if let Some(content) = trimmed.strip_prefix("## ") {
-                                ui.add_space(8.0);
-                                ui.label(
-                                    egui::RichText::new(content)
-                                        .size(14.0)
+                                        .size(12.5)
                                         .strong()
                                         .color(theme::TEXT),
                                 );
-                                ui.add_space(4.0);
-                            } else if let Some(content) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+                                ui.add_space(2.0);
+                            } else if let Some(content) = trimmed.strip_prefix("## ") {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(content)
+                                        .size(13.5)
+                                        .strong()
+                                        .color(theme::TEXT),
+                                );
+                                ui.add_space(3.0);
+                            } else if let Some(content) = trimmed
+                                .strip_prefix("- ")
+                                .or_else(|| trimmed.strip_prefix("* "))
+                            {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("•").size(12.0).color(theme::ACCENT));
-                                    ui.label(egui::RichText::new(content).size(12.0).color(theme::TEXT));
+                                    ui.add_space(4.0);
+                                    ui.label(egui::RichText::new("–").size(12.0).color(theme::SUBTLE));
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(content)
+                                                .size(12.0)
+                                                .color(theme::MUTED),
+                                        )
+                                        .wrap(),
+                                    );
                                 });
                             } else if trimmed.is_empty() {
                                 ui.add_space(4.0);
                             } else {
-                                ui.label(egui::RichText::new(trimmed).size(12.0).color(theme::TEXT));
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(trimmed)
+                                            .size(12.0)
+                                            .color(theme::MUTED),
+                                    )
+                                    .wrap(),
+                                );
                             }
                         }
                     } else {
                         ui.label(
-                            egui::RichText::new("Описание изменений для этой версии не предоставлено.")
+                            egui::RichText::new("Описание изменений для этой версии отсутствует.")
                                 .size(12.0)
-                                .color(theme::MUTED),
+                                .color(theme::SUBTLE),
                         );
                     }
                 });
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(10.0);
+            ui.add_space(8.0);
+            widgets::full_hairline(ui, theme::LINE);
+            ui.add_space(8.0);
 
-            // Action buttons
             ui.horizontal(|ui| {
-                if widgets::primary(ui, "Обновить сейчас", true).clicked() {
+                if widgets::beveled_cta(ui, "Обновить", true, egui::vec2(96.0, 30.0), true)
+                    .clicked()
+                {
                     trigger_update = true;
                     keep_open = false;
                 }
                 if let Some(setup_url) = &rel.url_windows_setup {
-                    if !crate::portable::enabled() && widgets::ghost(ui, "Скачать установщик (.exe)").clicked() {
+                    if !crate::portable::enabled()
+                        && widgets::flat_btn(ui, None, "Установщик .exe", 11.5).clicked()
+                    {
                         crate::utils::open_url(setup_url);
                     }
                 }
-                if widgets::ghost(ui, "Открыть на GitHub").clicked() {
+                if widgets::flat_btn(ui, None, "GitHub", 11.5).clicked() {
                     open_browser = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::ghost(ui, "Закрыть").clicked() {
+                    if widgets::flat_btn(ui, None, "Закрыть", 11.5).clicked() {
                         keep_open = false;
                     }
                 });
@@ -254,4 +233,3 @@ pub fn changelog_dialog(app: &mut App, ctx: &egui::Context) {
         app.start_auto_update(&rel, ctx);
     }
 }
-

@@ -7,29 +7,36 @@
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
-/// Primary window background (DESIGN.md --bg).
-pub const BG: Color32 = Color32::from_rgb(0x0D, 0x0F, 0x12);
-/// Raised panel surface for cards and active navigation segment (--card).
-pub const CARD: Color32 = Color32::from_rgb(0x14, 0x17, 0x1C);
-pub const CARD_BORDER: Color32 = Color32::from_rgb(0x25, 0x2A, 0x33);
-/// Recessed well for inputs, logs, and inactive switch/nav tracks (--sunken).
-pub const SUNKEN: Color32 = Color32::from_rgb(0x09, 0x0B, 0x0E);
-/// Hairline between rows and subtle structural borders (--line).
-pub const LINE: Color32 = Color32::from_rgb(0x25, 0x2A, 0x33);
-/// Stronger hairline for active segments and hover borders (--line-strong).
-pub const LINE_STRONG: Color32 = Color32::from_rgb(0x3B, 0x44, 0x54);
+/// Window background — calm neutral dark canvas.
+pub const BG: Color32 = Color32::from_rgb(0x0E, 0x10, 0x14);
+/// Header, tab strip and footer chrome.
+pub const CHROME: Color32 = Color32::from_rgb(0x0B, 0x0D, 0x10);
+/// Top primary band surface (plain flat lift, no glow or fog).
+pub const STAGE: Color32 = Color32::from_rgb(0x13, 0x16, 0x1C);
+/// Raised panel / active control fill.
+pub const CARD: Color32 = Color32::from_rgb(0x15, 0x19, 0x20);
+/// Hover surface inside rows and buttons.
+pub const ELEVATED: Color32 = Color32::from_rgb(0x1C, 0x21, 0x2A);
+/// Recessed well for inputs, commands and log console.
+pub const SUNKEN: Color32 = Color32::from_rgb(0x0A, 0x0C, 0x0F);
+/// Hairline between bands.
+pub const LINE: Color32 = Color32::from_rgb(0x21, 0x27, 0x30);
+/// Subtle hairline between rows inside a band.
+pub const ROW_LINE: Color32 = Color32::from_rgb(0x18, 0x1D, 0x24);
+/// Active/focused hairline and dashed bypass line.
+pub const LINE_STRONG: Color32 = Color32::from_rgb(0x36, 0x3F, 0x4E);
 
 /// Primary control and content text (--text).
 pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xED, 0xF3);
 /// Secondary text: descriptions, paths and hints (--muted).
 pub const MUTED: Color32 = Color32::from_rgb(0xA6, 0xB0, 0xBD);
-/// Subtle metadata, section labels, timestamps (--subtle; >= 5.5:1 on CARD).
+/// Subtle metadata, section labels, timestamps (--subtle; >= 5.5:1 on all surfaces).
 pub const SUBTLE: Color32 = Color32::from_rgb(0x8A, 0x96, 0xA6);
 
 /// Single action/focus/route accent (--accent).
 pub const ACCENT: Color32 = Color32::from_rgb(0x7E, 0xB4, 0xFF);
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xA2, 0xCA, 0xFF);
-pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x1B, 0x27, 0x38);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x9C, 0xC6, 0xFF);
+pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x16, 0x23, 0x36);
 
 /// "On / succeeded": reserved strictly for live healthy status (--ok).
 pub const OK: Color32 = Color32::from_rgb(0x5B, 0xD1, 0x8F);
@@ -40,8 +47,8 @@ pub const WARN: Color32 = Color32::from_rgb(0xE9, 0xB9, 0x66);
 /// "Off / failed / blocked" (--bad).
 pub const BAD: Color32 = Color32::from_rgb(0xEF, 0x7D, 0x75);
 
-pub const RADIUS: u8 = 6;
-pub const RADIUS_SMALL: u8 = 4;
+pub const RADIUS: u8 = 7;
+pub const RADIUS_SMALL: u8 = 5;
 
 /// The one easing curve for every state change in the window. `cubic_out`
 /// answers fast and settles slow — the strong ease-out the animation recipes
@@ -155,18 +162,18 @@ pub fn apply(ctx: &egui::Context) {
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
     visuals.widgets.inactive.corner_radius = r;
 
-    visuals.widgets.hovered.bg_fill = LINE;
-    visuals.widgets.hovered.weak_bg_fill = LINE;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+    visuals.widgets.hovered.bg_fill = ELEVATED;
+    visuals.widgets.hovered.weak_bg_fill = ELEVATED;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, LINE_STRONG);
     visuals.widgets.hovered.corner_radius = r;
 
     // Pressed controls keep a distinct accent from the resting surface.
-    visuals.widgets.active.bg_fill = ACCENT_HOVER;
-    visuals.widgets.active.weak_bg_fill = ACCENT_HOVER;
+    visuals.widgets.active.bg_fill = ACCENT_SUBTLE;
+    visuals.widgets.active.weak_bg_fill = ACCENT_SUBTLE;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.active.corner_radius = r;
 
-    visuals.selection.bg_fill = ACCENT.gamma_multiply(0.4);
+    visuals.selection.bg_fill = ACCENT.gamma_multiply(0.32);
     visuals.selection.stroke = Stroke::new(1.0, TEXT);
 
     // Pinned to dark rather than following the OS: every colour above was picked
@@ -177,24 +184,22 @@ pub fn apply(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         use egui::{FontFamily::Proportional, FontId, TextStyle};
         style.text_styles = [
-            (TextStyle::Heading, FontId::new(21.0, Proportional)),
-            (TextStyle::Body, FontId::new(14.5, Proportional)),
-            (TextStyle::Button, FontId::new(14.5, Proportional)),
-            (TextStyle::Small, FontId::new(12.5, Proportional)),
+            (TextStyle::Heading, FontId::new(16.0, Proportional)),
+            (TextStyle::Body, FontId::new(13.0, Proportional)),
+            (TextStyle::Button, FontId::new(12.5, Proportional)),
+            (TextStyle::Small, FontId::new(11.0, Proportional)),
             (
                 TextStyle::Monospace,
-                FontId::new(13.0, egui::FontFamily::Monospace),
+                FontId::new(12.0, egui::FontFamily::Monospace),
             ),
         ]
         .into();
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(12.0, 7.0);
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
         style.spacing.interact_size.y = 26.0;
-        // Always visible and taking its own column, not floating over the
-        // content: a bar that only appears on hover leaves no sign that there is
-        // more below, and this window is taller than it fits.
+        // Thin, unobtrusive scrollbar taking its own column so tall content stays discoverable.
         style.spacing.scroll.floating = false;
-        style.spacing.scroll.bar_width = 8.0;
+        style.spacing.scroll.bar_width = 6.0;
         style.spacing.scroll.bar_inner_margin = 2.0;
         style.spacing.scroll.bar_outer_margin = 0.0;
     });
