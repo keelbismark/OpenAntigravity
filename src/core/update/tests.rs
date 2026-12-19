@@ -6,6 +6,15 @@ use std::fs;
         assert!(!current_version().is_empty());
     }
 
+    /// The allowlist is checked before any socket is opened, so a wrong host
+    /// cannot turn the DNS-AI feed fetch into an arbitrary HTTPS client.
+    #[test]
+    fn a_document_from_a_host_outside_the_allowlist_is_rejected() {
+        let hosts = ["raw.githubusercontent.com"];
+        assert!(fetch_document("https://evil.example/endpoints.json", &hosts).is_err());
+        assert!(fetch_document("http://raw.githubusercontent.com/x", &hosts).is_err());
+    }
+
     #[test]
     fn test_version_comparison() {
         assert!(is_newer_version("2.11.0_1", "2.11.0"));

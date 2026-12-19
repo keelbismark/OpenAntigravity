@@ -1,5 +1,30 @@
     use super::*;
 
+    #[test]
+    fn a_live_address_source_replaces_the_bootstrap_list() {
+        let ep = Endpoint {
+            host: "dns.example",
+            path: "/dns-query",
+            addrs: &["203.0.113.1"],
+            dynamic_addrs: Some(|| vec!["198.51.100.7".parse::<IpAddr>().unwrap()]),
+        };
+        assert_eq!(
+            ep.addresses(),
+            vec!["198.51.100.7".parse::<IpAddr>().unwrap()]
+        );
+    }
+
+    #[test]
+    fn without_a_live_address_source_the_bootstrap_list_is_used() {
+        let ep = Endpoint {
+            host: "dns.example",
+            path: "/dns-query",
+            addrs: &["203.0.113.1", "bad-address"],
+            dynamic_addrs: None,
+        };
+        assert_eq!(ep.addresses(), vec!["203.0.113.1".parse::<IpAddr>().unwrap()]);
+    }
+
     /// The rotation must not cost an address its turn: whatever the start, the
     /// walk is still every index exactly once. This is the half that makes the
     /// fall-through safe, and it is the half a "just start somewhere random"

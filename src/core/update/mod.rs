@@ -578,6 +578,39 @@ pub fn fetch_update_info() -> Result<UpdateInfo, String> {
     Err(format!("слишком много перенаправлений (>{MAX_REDIRECTS})"))
 }
 
+/// Fetches one small JSON document from an allowlisted host, following
+/// redirects. The TLS, chunked-body and redirect handling is the same stack the
+/// update feed uses; callers must not reimplement it. Every hop is checked
+/// against the allowlist, so a redirect cannot turn this into an arbitrary URL
+/// fetch.
+pub fn fetch_document(url: &str, allowed_hosts: &[&str]) -> Result<Vec<u8>, String> {
+    let mut current = parse_url(url)?;
+    for _ in 0..=MAX_REDIRECTS {
+        if !current.tls {
+            return Err(format!(
+                "only https:// documents are allowed: {}",
+                current.host
+            ));
+        }
+        if !allowed_hosts
+            .iter()
+            .any(|host| host.eq_ignore_ascii_case(&current.host))
+        {
+            return Err(format!("host {} is not on the allowlist", current.host));
+        }
+        let (status, location, body) = http_request(&current)?;
+        match status {
+            200 => return Ok(body),
+            301 | 302 | 303 | 307 | 308 => {
+                let loc = location.ok_or_else(|| format!("сервер вернул {status} без Location"))?;
+                current = resolve_redirect(&current, &loc)?;
+            }
+            s => return Err(format!("документ вернул статус {s} ({})", current.host)),
+        }
+    }
+    Err(format!("слишком много перенаправлений (>{MAX_REDIRECTS})"))
+}
+
 /// Checks the feed, honouring `CHECK_INTERVAL` (8 hours) via the on-disk
 /// cache. `force = true` skips the cache — that is what the manual «Проверить
 /// обновления» button uses. An update returns `Ok(Some(info))`; a feed that

@@ -225,6 +225,87 @@ use super::verdict::*;
         }
     }
 
+    // --- DNS-AI endpoint feed -------------------------------------------------
+    // Feed serial 10 (2026-11-30): every previous hardcoded address is retired.
+    const FEED_SERIAL_10: &[u8] = br#"{
+        "v": 1, "serial": 10, "updated": "2026-11-30",
+        "v4": ["45.15.184.29", "46.29.165.153", "10.0.0.1", "not-an-ip"],
+        "v6": ["2a12:5940:d4ef::2", "2a00:b700:3::1:96", "::1"]
+    }"#;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    static ENDPOINTS_TESTS: Mutex<()> = Mutex::new(());
+
+    #[must_use]
+    fn clear_endpoints() -> std::sync::MutexGuard<'static, ()> {
+        let guard = ENDPOINTS_TESTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        super::endpoints::reset();
+        guard
+    }
+
+    /// The publisher removes retired nodes from `v4`/`v6` rather than marking
+    /// them inline, so the feed's lists are taken at face value. What this side
+    /// must reject is anything that is not a public unicast address.
+    #[test]
+    fn feed_rejects_private_loopback_and_malformed_addresses() {
+        let (serial, addrs) = super::endpoints::parse_endpoints(FEED_SERIAL_10).unwrap();
+        assert_eq!(serial, 10);
+        assert_eq!(
+            addrs,
+            vec![
+                v4("45.15.184.29"),
+                v4("46.29.165.153"),
+                ip("2a12:5940:d4ef::2"),
+                ip("2a00:b700:3::1:96"),
+            ]
+        );
+    }
+
+    #[test]
+    fn feed_without_a_public_ipv4_is_rejected() {
+        let raw = br#"{"v":1,"serial":10,"v4":["10.0.0.1"],"v6":["2a12:5940:d4ef::2"]}"#;
+        assert!(super::endpoints::parse_endpoints(raw).is_err());
+    }
+
+    #[test]
+    fn feed_with_an_old_serial_or_an_unknown_schema_is_rejected() {
+        let old = br#"{"v":1,"serial":9,"v4":["45.15.184.29"]}"#;
+        let unknown = br#"{"v":2,"serial":10,"v4":["45.15.184.29"]}"#;
+        assert!(super::endpoints::parse_endpoints(old).is_err());
+        assert!(super::endpoints::parse_endpoints(unknown).is_err());
+    }
+
+    #[test]
+    fn builtin_endpoints_come_from_the_live_feed() {
+        let (_, live) = super::endpoints::parse_endpoints(FEED_SERIAL_10).unwrap();
+        let builtin = super::endpoints::builtin_addrs();
+        assert!(!builtin.is_empty());
+        for addr in builtin {
+            assert!(live.contains(&addr), "{addr} is retired and must not be built in");
+        }
+    }
+
+    #[test]
+    fn refreshed_addresses_are_used_and_expire_back_to_builtin() {
+        let _guard = clear_endpoints();
+        let (_, live) = super::endpoints::parse_endpoints(FEED_SERIAL_10).unwrap();
+        let builtin = super::endpoints::builtin_addrs();
+
+        super::endpoints::apply(FEED_SERIAL_10, Instant::now());
+        assert_eq!(super::endpoints::addrs(), live);
+
+        super::endpoints::apply(
+            FEED_SERIAL_10,
+            Instant::now() - super::endpoints::REFRESH_INTERVAL - Duration::from_secs(1),
+        );
+        assert_eq!(super::endpoints::addrs(), builtin);
+    }
+
     /// A reference resolver must never be a provider: it exists to show what an
     /// unsubstituted answer looks like.
     #[test]

@@ -731,6 +731,12 @@ fn warm_forever() {
         // every request until it is answered, and a warm pass is fifteen
         // seconds plus its probes.
         warm_step(3);
+        // Read the published DNS-AI addresses on this thread, not on startup:
+        // the warm loop has already published its heartbeat, and a slow or
+        // unreachable feed must not hold the relay's first answer.
+        if let Err(err) = resolvers::refresh_dns_ai_endpoints() {
+            log_proxy(&format!("список DNS-AI не обновлён: {err}"));
+        }
         resolvers::warm(dns::core_namespaces(), egress);
         // The relay is somebody else's server, so it is the one route we never
         // probe on a timer. A health check every two minutes, from every machine

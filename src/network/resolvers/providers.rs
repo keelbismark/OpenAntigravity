@@ -108,14 +108,22 @@ pub const PROVIDERS: &[Provider] = &[
     // that path is already a route of its own (`routes::Kind::Relay`).
 ];
 
-/// Addresses are the three `dns.dns-ai.ru` resolves to, hardcoded so the relay can
-/// reach it before anything else resolves. Safe because the certificate still has
-/// to prove the name (`*.dns-ai.ru`, verified live), so a stale or poisoned
-/// address fails the handshake instead of becoming a silent man-in-the-middle.
+/// Bootstrap addresses from feed serial 10 (2026-11-30), so the relay can reach
+/// the resolver before anything else resolves. Safe because the certificate
+/// still has to prove the name (`*.dns-ai.ru`, verified live), so a stale or
+/// poisoned address fails the handshake instead of becoming a silent
+/// man-in-the-middle. `endpoints` replaces these with the published live list
+/// when it has been fetched and validated; these remain the fallback.
 pub static DNS_AI: crate::doh::Endpoint = crate::doh::Endpoint {
     host: "dns.dns-ai.ru",
     path: "/dns-query",
-    addrs: &["192.144.59.14", "186.246.49.127", "94.232.43.149"],
+    addrs: &[
+        "45.15.184.29",
+        "46.29.165.153",
+        "2a12:5940:d4ef::2",
+        "2a00:b700:3::1:96",
+    ],
+    dynamic_addrs: Some(super::endpoints::doh_addrs),
 };
 
 /// Resolvers used only to recognise an unsubstituted answer. They must be

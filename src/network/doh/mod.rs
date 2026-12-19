@@ -60,6 +60,22 @@ pub struct Endpoint {
     /// uses, and safe for the same reason: the certificate still has to prove
     /// `host`, so a wrong address cannot become a working man-in-the-middle.
     pub addrs: &'static [&'static str],
+    /// A live address source, used when it has addresses. The bootstrap list
+    /// stays authoritative for tests and whenever the feed has not been read.
+    pub dynamic_addrs: Option<fn() -> Vec<IpAddr>>,
+}
+
+impl Endpoint {
+    /// The addresses this query walks: the live list first when one exists.
+    pub(crate) fn addresses(&self) -> Vec<IpAddr> {
+        if let Some(source) = self.dynamic_addrs {
+            let live = source();
+            if !live.is_empty() {
+                return live;
+            }
+        }
+        self.addrs.iter().filter_map(|a| a.parse().ok()).collect()
+    }
 }
 
 /// One address gets this much for connect + TLS + the exchange.
@@ -303,7 +319,8 @@ pub fn query(ep: &Endpoint, wire: &[u8], budget: Duration) -> Result<Vec<u8>, St
 fn query_via(pool: &Pool, ep: &Endpoint, wire: &[u8], budget: Duration) -> Result<Vec<u8>, String> {
     let deadline = Instant::now() + budget;
     let mut last = "нет адресов".to_string();
-    let n = ep.addrs.len();
+    let addrs = ep.addresses();
+    let n = addrs.len();
     if n == 0 {
         return Err(last);
     }
@@ -313,12 +330,8 @@ fn query_via(pool: &Pool, ep: &Endpoint, wire: &[u8], budget: Duration) -> Resul
         if now >= deadline {
             break;
         }
-        let addr = ep.addrs[idx];
         let slice = PER_ADDR_BUDGET.min(deadline - now);
-        let Ok(ip) = addr.parse::<IpAddr>() else {
-            continue;
-        };
-        match query_one(pool, ep, ip, wire, slice) {
+        match query_one(pool, ep, addrs[idx], wire, slice) {
             Ok(reply) => return Ok(reply),
             Err(e) => last = e,
         }

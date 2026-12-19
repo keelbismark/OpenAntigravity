@@ -6,6 +6,7 @@
 //! - `engine`: Multi-provider racing, upstream query dispatch, caching, and routing.
 
 pub mod engine;
+pub(crate) mod endpoints;
 pub mod providers;
 pub mod verdict;
 
@@ -17,6 +18,7 @@ pub use engine::{
     served_verdict, set_vpn_active, substitution_forced, substitution_forced_for,
     substituting_addrs, tunnel_carries_client, vpn_is_active, warm,
 };
+pub use endpoints::refresh_dns_ai_endpoints;
 pub use providers::{
     all_v6, fallback_v4, ordered_provider_names, provider_names, udp_provider_names,
     ANSWER_TTL, DNS_AI, PROVIDERS, REFERENCE_V4, Provider, Transport,
