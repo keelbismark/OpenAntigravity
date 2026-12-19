@@ -22,16 +22,16 @@ impl App {
 
     fn title_line(&self) -> Line<'static> {
         let mut spans = vec![
-            Span::styled(" ◆ ", Style::new().fg(Color::Cyan)),
+            Span::styled(" ▪ ", Style::new().fg(Color::LightBlue)),
             Span::styled(
                 format!("Open Antigravity v{} ", update::current_version()),
                 Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 if crate::portable::enabled() {
-                    "· портативный режим"
+                    "· portable"
                 } else {
-                    "· установленная версия"
+                    "· installed"
                 },
                 Style::new().fg(Color::DarkGray),
             ),
@@ -44,7 +44,7 @@ impl App {
             };
             spans.push(Span::styled(
                 format!(
-                    "  ⬆ новая версия {}: {} ",
+                    "  ↑ {} : {} ",
                     rel.display_version(),
                     hint
                 ),
@@ -61,7 +61,7 @@ impl App {
         // The card's height follows its text, so a long detail is never cut.
         let inner_w = area.width.saturating_sub(4);
         let card_h = match &headline {
-            Some(h) => 2 + 1 + wrapped_height(&h.detail, inner_w) + u16::from(self.busy.is_some()),
+            Some(h) => 2 + 2 + wrapped_height(&h.detail, inner_w) + u16::from(self.busy.is_some()),
             None => 3,
         }
         .min(area.height / 3);
@@ -111,27 +111,39 @@ impl App {
                 Paragraph::new("Проверяю систему…").block(
                     Block::new()
                         .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded),
+                        .border_type(BorderType::Plain)
+                        .border_style(Style::new().fg(Color::DarkGray)),
                 ),
                 area,
             );
             return;
         };
-        let (badge, color) = match h.tone {
-            Tone::Ok => ("[ АКТИВЕН ]", Color::Green),
-            Tone::Wait => ("[ ОЖИДАНИЕ ]", Color::Cyan),
-            Tone::Fixing => ("[ ИСПРАВЛЕНИЕ ]", Color::Yellow),
-            Tone::Action => ("[ ВНИМАНИЕ ]", Color::Red),
-            Tone::Off => ("[ ВЫКЛЮЧЕН ]", Color::DarkGray),
+        let (badge, color, active) = match h.tone {
+            Tone::Ok => ("[ АКТИВЕН ]", Color::Green, true),
+            Tone::Wait => ("[ ОЖИДАНИЕ ]", Color::LightBlue, false),
+            Tone::Fixing => ("[ НАСТРОЙКА ]", Color::Yellow, false),
+            Tone::Action => ("[ ВНИМАНИЕ ]", Color::Red, false),
+            Tone::Off => ("[ ВЫКЛЮЧЕН ]", Color::DarkGray, false),
         };
-        let mut lines = vec![Line::from(vec![
-            Span::styled(format!("{badge} "), Style::new().fg(color).add_modifier(Modifier::BOLD)),
-            Span::styled(h.title.clone(), Style::new().fg(Color::White).add_modifier(Modifier::BOLD)),
-        ])];
-        lines.push(Line::styled(format!("  {}", h.detail), Style::new().fg(Color::Gray)));
+        let route_mark = if active { "●" } else { "○" };
+        let route_col = if active { color } else { Color::DarkGray };
+        let mut lines = vec![
+            Line::from(vec![
+                Span::styled(format!("{badge} "), Style::new().fg(color).add_modifier(Modifier::BOLD)),
+                Span::styled(h.title.clone(), Style::new().fg(Color::White).add_modifier(Modifier::BOLD)),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    format!("  IDE ──{route_mark}── :{} ──{route_mark}── Proxy ──{route_mark}── Google AI", crate::proxy::port()),
+                    Style::new().fg(route_col),
+                ),
+                Span::styled("   · система ─ напрямую", Style::new().fg(Color::DarkGray)),
+            ]),
+            Line::styled(format!("  {}", h.detail), Style::new().fg(Color::Gray)),
+        ];
         if let Some(what) = &self.busy {
             lines.push(Line::styled(
-                format!("  ⏳ {what}"),
+                format!("  … {what}"),
                 Style::new().fg(Color::Yellow),
             ));
         }
@@ -139,7 +151,7 @@ impl App {
             Paragraph::new(lines).wrap(Wrap { trim: true }).block(
                 Block::new()
                     .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
+                    .border_type(BorderType::Plain)
                     .border_style(Style::new().fg(color)),
             ),
             area,
@@ -149,8 +161,8 @@ impl App {
     fn draw_journal(&self, f: &mut Frame, area: Rect) {
         let block = Block::new()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(Span::styled(" 📝 Журнал событий ", Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
+            .border_type(BorderType::Plain)
+            .title(Span::styled(" Журнал ", Style::new().fg(Color::LightBlue).add_modifier(Modifier::BOLD)))
             .border_style(Style::new().fg(Color::DarkGray));
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -158,24 +170,30 @@ impl App {
         let mut lines: Vec<Line> = Vec::new();
         let mut used = 0u16;
         for (level, text) in self.log.iter().rev() {
-            let shown = if *level == Level::Step {
-                format!("— {text}")
-            } else {
-                text.clone()
-            };
+            let shown = format!("│ {text}");
             let h = wrapped_height(&shown, inner.width);
             if used + h > inner.height {
                 break;
             }
             used += h;
-            let color = match level {
+            let bar_color = match level {
                 Level::Ok => Color::Green,
                 Level::Warn => Color::Yellow,
                 Level::Err => Color::Red,
-                Level::Step => Color::Cyan,
-                Level::Info => Color::Reset,
+                Level::Step => Color::LightBlue,
+                Level::Info => Color::DarkGray,
             };
-            lines.push(Line::styled(shown, Style::new().fg(color)));
+            let text_color = match level {
+                Level::Err => Color::Red,
+                Level::Warn => Color::Yellow,
+                Level::Ok | Level::Step => Color::White,
+                Level::Info => Color::Gray,
+            };
+            let body = shown.strip_prefix("│ ").unwrap_or(&shown).to_string();
+            lines.push(Line::from(vec![
+                Span::styled("│ ", Style::new().fg(bar_color)),
+                Span::styled(body, Style::new().fg(text_color)),
+            ]));
         }
         lines.reverse();
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
@@ -185,7 +203,7 @@ impl App {
         if let Some((text, at)) = &self.toast {
             if at.elapsed() < Duration::from_secs(6) {
                 f.render_widget(
-                    Paragraph::new(text.clone()).style(Style::new().fg(Color::Cyan)),
+                    Paragraph::new(text.clone()).style(Style::new().fg(Color::LightBlue)),
                     area,
                 );
                 return;
@@ -246,7 +264,7 @@ impl App {
             Line::from(vec![
                 Span::raw("› "),
                 Span::raw(text.clone()),
-                Span::styled("▏", Style::new().fg(Color::Cyan)),
+                Span::styled("▏", Style::new().fg(Color::LightBlue)),
             ]),
         ];
         if let Some(e) = error {
@@ -261,7 +279,8 @@ impl App {
             Paragraph::new(lines).wrap(Wrap { trim: false }).block(
                 Block::new()
                     .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
+                    .border_type(BorderType::Plain)
+                    .border_style(Style::new().fg(Color::LightBlue))
                     .title(title),
             ),
             popup,

@@ -3,168 +3,416 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101412">
+  <meta name="theme-color" content="#0D0F12">
   <meta name="color-scheme" content="dark">
-  <title>Open Antigravity — подключение под вашим контролем</title>
-  <meta name="description" content="Портативная утилита для Google Antigravity. Запросы к моделям — через собственный прокси, остальная система — напрямую. Windows, Linux и SteamOS.">
+  <title>Open Antigravity — сетевой шлюз для Google Antigravity</title>
+  <meta name="description" content="Портативная утилита на Rust для Google Antigravity. Запросы к AI-моделям идут через локальный шлюз и ваш прокси, остальная система — напрямую. Windows, Linux и SteamOS.">
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">К содержимому</a>
-  <div class="page">
-    <header class="header">
-      <a class="brand" href="./" aria-label="Open Antigravity — главная">
-        <img src="icon.png" width="32" height="32" alt="">
-        <span>Open Antigravity</span>
+
+  <div class="guide-frame">
+    <header class="site-header" id="top">
+      <a class="brand" href="#top" aria-label="Open Antigravity — наверх">
+        <img src="icon.png" width="28" height="28" alt="">
+        <span class="brand-name">Open Antigravity</span>
+        <span class="version-chip" id="release-version-chip" aria-live="polite">v1.7.1</span>
       </a>
-      <nav aria-label="Основная навигация">
-        <a href="#download">Скачать</a>
-        <a href="#start">Начать работу</a>
-        <a href="https://github.com/keelbismark/OpenAntigravity">GitHub ↗</a>
+
+      <nav class="seg-dock" aria-label="Основная навигация" data-scroll-dock>
+        <a href="#route" class="seg-item" aria-current="location">Схема</a>
+        <a href="#download" class="seg-item">Сборки</a>
+        <a href="#boundaries" class="seg-item">Границы</a>
+        <a href="#start" class="seg-item">Запуск</a>
+        <a href="https://github.com/keelbismark/OpenAntigravity" class="seg-item seg-ext">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </header>
 
     <main id="main">
-      <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <p class="eyebrow">Инструмент для Google Antigravity</p>
-          <h1 id="hero-title">Open<br><em>Antigravity</em></h1>
-          <p class="hero-intro">Подключение<br>под вашим контролем.</p>
-          <p class="hero-description">Запросы к моделям — через ваш прокси.<br class="desktop-break"> Браузер, git и другие приложения — напрямую.</p>
-          <div class="hero-actions">
-            <a class="button primary" href="#download">Выбрать сборку <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href="https://github.com/keelbismark/OpenAntigravity#readme">Документация ↗</a>
-          </div>
-        </div>
-        <figure class="route-art">
-          <svg viewBox="0 0 440 440" aria-hidden="true" focusable="false">
-            <g class="art-grid" fill="none">
-              <circle cx="220" cy="220" r="146"/>
-              <ellipse cx="220" cy="220" rx="65" ry="146"/>
-              <ellipse cx="220" cy="220" rx="117" ry="146"/>
-              <ellipse cx="220" cy="220" rx="146" ry="57"/>
-              <ellipse cx="220" cy="220" rx="146" ry="112"/>
-              <path d="M74 220H366M220 74V366"/>
-              <path d="M28 124H76L110 158M28 316H76L110 282M330 158L364 124H412"/>
-              <circle cx="220" cy="220" r="190" stroke-dasharray="2 9"/>
-            </g>
-            <path class="art-route" d="M28 220H142L185 177H255L298 220H350L392 262H414" fill="none"/>
-            <g class="art-nodes">
-              <circle cx="28" cy="220" r="6"/>
-              <circle cx="220" cy="177" r="6"/>
-              <circle cx="414" cy="262" r="6"/>
-            </g>
-          </svg>
-          <figcaption><span class="status-dot" aria-hidden="true"></span> Свой маршрут. Остальная сеть — напрямую.</figcaption>
-        </figure>
-        <div class="hero-meta">
-          <span>Windows / Linux / SteamOS</span>
-          <span>Rust · GUI / TUI / CLI</span>
-          <a href="https://github.com/keelbismark/OpenAntigravity/releases/latest" id="release-version">Релиз v1.7.1 ↗</a>
-        </div>
-      </section>
+      <!-- HERO: Split layout with interactive routing diagram -->
+      <section class="hero rail-section" id="route" aria-labelledby="hero-title">
+        <span class="corner-sq corner-tl" aria-hidden="true"></span>
+        <span class="corner-sq corner-tr" aria-hidden="true"></span>
 
-      <section class="section" id="connection" aria-labelledby="connection-title">
-        <div class="section-heading">
-          <span class="section-index" aria-hidden="true">01 / Подключение</span>
-          <h2 id="connection-title">Отдельный маршрут.<br><em>Привычная работа.</em></h2>
-        </div>
-        <div class="section-body">
-          <p class="section-lead">Open Antigravity настраивает локальный шлюз для обращений редактора к моделям Google. Общесистемное VPN-подключение для этого не требуется.</p>
-          <div class="route-list" aria-label="Маршруты подключения">
-            <div class="route-row">
-              <span class="route-label">Antigravity</span>
-              <span class="route-line" aria-hidden="true"></span>
-              <span>Локальный шлюз<br><span class="muted">Ваш прокси → Google</span></span>
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <div class="signal-label">
+              <span class="signal-bar" aria-hidden="true"></span>
+              <span>WINDOWS · LINUX · STEAMOS · RUST</span>
             </div>
-            <div class="route-row direct">
-              <span class="route-label">Другие приложения</span>
-              <span class="route-line" aria-hidden="true"></span>
-              <span>Интернет<br><span class="muted">Прямое подключение</span></span>
+
+            <h1 id="hero-title">Только AI-трафик идёт через прокси.</h1>
+
+            <p class="hero-lead">
+              Локальный шлюз перенаправляет служебные запросы Google Antigravity на ваш сервер.
+              Браузер, <code>git</code>, терминал и остальные приложения работают напрямую без системного VPN.
+            </p>
+
+            <div class="hero-actions">
+              <a class="btn-primary" id="hero-primary-cta" href="#download">
+                <span id="hero-cta-label">Выбрать сборку</span>
+                <span class="btn-key" aria-hidden="true">↓</span>
+              </a>
+              <button type="button" class="btn-secondary" id="scan-btn">
+                <span class="scan-dot" aria-hidden="true"></span>
+                <span>Проверить маршрут</span>
+              </button>
+            </div>
+
+            <dl class="hero-specs">
+              <div>
+                <dt>Режимы</dt>
+                <dd>GUI · TUI · CLI JSON</dd>
+              </div>
+              <div>
+                <dt>Хранение</dt>
+                <dd>Портативная <code>data/</code></dd>
+              </div>
+              <div>
+                <dt>Лицензия</dt>
+                <dd>MIT · Open Source</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="schematic-panel" aria-label="Интерактивная схема маршрутизации">
+            <div class="panel-topbar">
+              <span class="mono-meta">ROUTE / TOPOLOGY</span>
+              <span class="mono-meta status-live" id="scan-status" role="status">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span id="scan-status-text">готово</span>
+              </span>
+            </div>
+
+            <div class="schematic-stage">
+              <svg class="route-svg" viewBox="0 0 540 280" role="img" aria-labelledby="svg-route-title svg-route-desc">
+                <title id="svg-route-title">Схема избирательной маршрутизации Open Antigravity</title>
+                <desc id="svg-route-desc">Запросы редактора Antigravity проходят через локальный шлюз 127.65.71.1:443 и Multi-Proxy Racing к сервисам Google AI. Остальной трафик системы идёт напрямую в интернет.</desc>
+
+                <!-- Subtle engineering grid -->
+                <g class="svg-grid" aria-hidden="true">
+                  <line x1="0" y1="90" x2="540" y2="90"/>
+                  <line x1="0" y1="205" x2="540" y2="205"/>
+                  <line x1="78" y1="28" x2="78" y2="252"/>
+                  <line x1="210" y1="28" x2="210" y2="252"/>
+                  <line x1="342" y1="28" x2="342" y2="252"/>
+                  <line x1="466" y1="28" x2="466" y2="252"/>
+                </g>
+
+                <!-- Primary AI route line -->
+                <path class="route-track" d="M78 90 H466"/>
+                <path class="route-pulse" id="route-pulse" pathLength="100" d="M78 90 H466"/>
+
+                <!-- Direct bypass line -->
+                <path class="direct-track" d="M78 205 H466"/>
+                <polygon class="direct-arrow" points="458,200 468,205 458,210"/>
+
+                <!-- Clean horizontal boundary separating AI route from untouched system traffic -->
+                <line class="svg-sep" x1="20" y1="158" x2="520" y2="158"/>
+                <rect class="svg-sq" x="17" y="155" width="6" height="6"/>
+                <rect class="svg-sq" x="517" y="155" width="6" height="6"/>
+
+                <!-- Row labels -->
+                <text class="svg-row-tag" x="20" y="54">AI ROUTE · SELECTIVE</text>
+                <text class="svg-row-tag muted" x="20" y="182">SYSTEM TRAFFIC · UNTOUCHED</text>
+
+                <!-- AI Route Nodes -->
+                <g class="svg-node is-selected" data-node-visual="ide" transform="translate(78,90)">
+                  <circle class="node-halo" r="16"/>
+                  <rect class="node-box" x="-11" y="-11" width="22" height="22" rx="4"/>
+                  <circle class="node-core" r="3"/>
+                  <text class="node-title" x="0" y="34" text-anchor="middle">IDE / CLI</text>
+                  <text class="node-sub" x="0" y="49" text-anchor="middle">Antigravity</text>
+                </g>
+
+                <g class="svg-node" data-node-visual="gate" transform="translate(210,90)">
+                  <circle class="node-halo" r="16"/>
+                  <rect class="node-box" x="-11" y="-11" width="22" height="22" rx="4"/>
+                  <circle class="node-core" r="3"/>
+                  <text class="node-title" x="0" y="34" text-anchor="middle">Шлюз</text>
+                  <text class="node-sub" x="0" y="49" text-anchor="middle">:443 / loopback</text>
+                </g>
+
+                <g class="svg-node" data-node-visual="proxy" transform="translate(342,90)">
+                  <circle class="node-halo" r="16"/>
+                  <rect class="node-box" x="-11" y="-11" width="22" height="22" rx="4"/>
+                  <circle class="node-core" r="3"/>
+                  <text class="node-title" x="0" y="34" text-anchor="middle">Прокси</text>
+                  <text class="node-sub" x="0" y="49" text-anchor="middle">RTT racing</text>
+                </g>
+
+                <g class="svg-node" data-node-visual="google" transform="translate(466,90)">
+                  <circle class="node-halo" r="16"/>
+                  <rect class="node-box" x="-11" y="-11" width="22" height="22" rx="4"/>
+                  <circle class="node-core" r="3"/>
+                  <text class="node-title" x="0" y="34" text-anchor="middle">Google AI</text>
+                  <text class="node-sub" x="0" y="49" text-anchor="middle">API models</text>
+                </g>
+
+                <!-- Direct Traffic Nodes -->
+                <g class="svg-node is-direct" data-node-visual="direct" transform="translate(78,205)">
+                  <rect class="node-box" x="-8" y="-8" width="16" height="16" rx="3"/>
+                  <text class="node-title muted" x="0" y="30" text-anchor="middle">Браузер / Git</text>
+                </g>
+                <g class="svg-node is-direct" data-node-visual="direct" transform="translate(466,205)">
+                  <rect class="node-box" x="-8" y="-8" width="16" height="16" rx="3"/>
+                  <text class="node-title muted" x="0" y="30" text-anchor="middle">Напрямую</text>
+                </g>
+              </svg>
+            </div>
+
+            <!-- Interactive node selector (real accessible buttons) -->
+            <div class="node-tabs" role="tablist" aria-label="Узлы маршрута">
+              <button type="button" role="tab" class="node-tab" data-node="ide" aria-selected="true" aria-controls="node-readout">IDE / CLI</button>
+              <button type="button" role="tab" class="node-tab" data-node="gate" aria-selected="false" aria-controls="node-readout">Шлюз</button>
+              <button type="button" role="tab" class="node-tab" data-node="proxy" aria-selected="false" aria-controls="node-readout">Прокси</button>
+              <button type="button" role="tab" class="node-tab" data-node="google" aria-selected="false" aria-controls="node-readout">Google AI</button>
+              <button type="button" role="tab" class="node-tab" data-node="direct" aria-selected="false" aria-controls="node-readout">Прямой</button>
+            </div>
+
+            <!-- Slipstream-style technical readout plate -->
+            <div class="readout-plate" id="node-readout" role="tabpanel" aria-live="polite">
+              <div class="readout-kicker" id="readout-kicker">NODE / IDE &amp; CLI</div>
+              <p class="readout-body" id="readout-body">
+                Локальный патч переключает обращения Language Server и CLI к моделям на шлюз, сохраняя резервные копии оригинальных файлов.
+              </p>
             </div>
           </div>
-          <dl class="capabilities">
-            <div><dt>Выбор прокси по задержке</dt><dd>Multi-Proxy Racing сравнивает доступные узлы по RTT.</dd></div>
-            <div><dt>Диагностика рядом</dt><dd>Пинг, активность Language Server и журнал событий.</dd></div>
-            <div><dt>Окружение для терминала</dt><dd>Экспорт переменных прокси для PowerShell, CMD и Bash.</dd></div>
-            <div><dt>Настройки с собой</dt><dd>В портативном режиме папка <code>data/</code> хранится рядом с приложением.</dd></div>
-          </dl>
         </div>
       </section>
 
-      <section class="section" id="download" aria-labelledby="download-title">
-        <div class="section-heading">
-          <span class="section-index" aria-hidden="true">02 / Загрузка</span>
-          <h2 id="download-title">Ваша система.<br><em>Ваша сборка.</em></h2>
-          <p class="section-note">Готовые сборки из GitHub Releases.<br>Для редактора нужен отдельный <a href="https://antigravity.google/download">дистрибутив Google Antigravity ↗</a>.</p>
-        </div>
-        <div class="section-body">
-          <div class="download-list">
-            <a class="download-row" id="dl-win-setup" href="https://github.com/keelbismark/OpenAntigravity/releases/latest">
-              <span><strong>Windows</strong><span class="download-description">Установщик с ярлыками</span></span>
-              <span class="file-format">.exe <span aria-hidden="true">↗</span></span>
-            </a>
-            <a class="download-row" id="dl-win-portable" href="https://github.com/keelbismark/OpenAntigravity/releases/latest">
-              <span><strong>Windows Portable</strong><span class="download-description">Распаковать и запустить</span></span>
-              <span class="file-format">.zip <span aria-hidden="true">↗</span></span>
-            </a>
-            <a class="download-row" id="dl-appimage" href="https://github.com/keelbismark/OpenAntigravity/releases/latest/download/OpenAntigravity-x86_64.AppImage">
-              <span><strong>Linux / Steam Deck</strong><span class="download-description">AppImage для Linux и SteamOS</span></span>
-              <span class="file-format">.AppImage <span aria-hidden="true">↗</span></span>
-            </a>
-            <a class="download-row" id="dl-linux" href="https://github.com/keelbismark/OpenAntigravity/releases/latest">
-              <span><strong>Linux Portable</strong><span class="download-description">Портативный архив</span></span>
-              <span class="file-format">.tar.gz <span aria-hidden="true">↗</span></span>
-            </a>
+      <!-- DOWNLOADS: 2x2 flashlight grid with real SHA-256 checksums -->
+      <section class="rail-section" id="download" aria-labelledby="download-title">
+        <span class="corner-sq corner-tl" aria-hidden="true"></span>
+        <span class="corner-sq corner-tr" aria-hidden="true"></span>
+
+        <div class="section-head">
+          <div>
+            <h2 id="download-title">Сборки и контрольные суммы</h2>
+            <p class="section-sub">
+              Готовые релизы из GitHub Releases. Редактор устанавливается отдельно:
+              <a href="https://antigravity.google/download">antigravity.google/download ↗</a>
+            </p>
           </div>
-          <p class="download-note"><a href="https://github.com/keelbismark/OpenAntigravity/releases/latest">Все файлы и изменения релиза ↗</a></p>
-          <noscript><p class="muted">Ссылки ведут на GitHub Releases — выберите нужный файл на странице релиза.</p></noscript>
+          <div class="feed-meta">
+            <a id="release-version" href="https://github.com/keelbismark/OpenAntigravity/releases/latest">Релиз v1.7.1 ↗</a>
+            <span class="feed-state" id="feed-state" aria-live="polite">Проверка актуальности…</span>
+          </div>
         </div>
+
+        <div class="dl-grid" data-flashlight-grid>
+          <article class="dl-card" data-platform="windows" data-flash-card>
+            <div class="flash-overlay" aria-hidden="true"></div>
+            <div class="dl-card-top">
+              <span class="dl-os">Windows</span>
+              <span class="dl-fmt">.exe</span>
+            </div>
+            <h3>Установщик Windows</h3>
+            <p>Обычная установка с ярлыками и системным каталогом настроек.</p>
+            <div class="dl-card-bottom">
+              <a class="dl-action" id="dl-win-setup" href="https://github.com/keelbismark/OpenAntigravity/releases/latest">
+                Скачать .exe <span aria-hidden="true">↗</span>
+              </a>
+              <span class="sha-note">SHA-256 доступен на странице релиза</span>
+            </div>
+          </article>
+
+          <article class="dl-card" data-platform="windows" data-flash-card>
+            <div class="flash-overlay" aria-hidden="true"></div>
+            <div class="dl-card-top">
+              <span class="dl-os">Windows Portable</span>
+              <span class="dl-fmt">.zip</span>
+            </div>
+            <h3>Портативный архив</h3>
+            <p>Распаковать в любую папку: все профили и логи хранятся рядом в <code>data/</code>.</p>
+            <div class="dl-card-bottom">
+              <a class="dl-action" id="dl-win-portable" href="https://github.com/keelbismark/OpenAntigravity/releases/latest">
+                Скачать .zip <span aria-hidden="true">↗</span>
+              </a>
+              <button type="button" class="sha-copy" id="sha-windows" hidden aria-label="Скопировать SHA-256 для Windows Portable">
+                <span class="sha-label">SHA-256</span>
+                <code class="sha-val">—</code>
+              </button>
+            </div>
+          </article>
+
+          <article class="dl-card" data-platform="linux" data-flash-card>
+            <div class="flash-overlay" aria-hidden="true"></div>
+            <div class="dl-card-top">
+              <span class="dl-os">Linux / Steam Deck</span>
+              <span class="dl-fmt">.AppImage</span>
+            </div>
+            <h3>AppImage для Linux и SteamOS</h3>
+            <p>Один файл без установки системных зависимостей (<code>chmod +x</code> и запуск).</p>
+            <div class="dl-card-bottom">
+              <a class="dl-action" id="dl-appimage" href="https://github.com/keelbismark/OpenAntigravity/releases/latest/download/OpenAntigravity-x86_64.AppImage">
+                Скачать .AppImage <span aria-hidden="true">↗</span>
+              </a>
+              <button type="button" class="sha-copy" id="sha-appimage" hidden aria-label="Скопировать SHA-256 для AppImage">
+                <span class="sha-label">SHA-256</span>
+                <code class="sha-val">—</code>
+              </button>
+            </div>
+          </article>
+
+          <article class="dl-card" data-platform="linux" data-flash-card>
+            <div class="flash-overlay" aria-hidden="true"></div>
+            <div class="dl-card-top">
+              <span class="dl-os">Linux Portable</span>
+              <span class="dl-fmt">.tar.gz</span>
+            </div>
+            <h3>Портативный архив Linux</h3>
+            <p>Для рабочих станций и серверов с переносимой директорией конфигурации.</p>
+            <div class="dl-card-bottom">
+              <a class="dl-action" id="dl-linux" href="https://github.com/keelbismark/OpenAntigravity/releases/latest">
+                Скачать .tar.gz <span aria-hidden="true">↗</span>
+              </a>
+              <button type="button" class="sha-copy" id="sha-linux" hidden aria-label="Скопировать SHA-256 для Linux Portable">
+                <span class="sha-label">SHA-256</span>
+                <code class="sha-val">—</code>
+              </button>
+            </div>
+          </article>
+        </div>
+
+        <p class="section-footnote">
+          <a href="https://github.com/keelbismark/OpenAntigravity/releases/latest">Список изменений и все файлы релиза ↗</a>
+          <span id="sha-status" class="inline-status" role="status"></span>
+        </p>
+        <noscript><p class="section-footnote">JavaScript отключён: прямые ссылки ведут на GitHub Releases.</p></noscript>
       </section>
 
-      <section class="section" id="start" aria-labelledby="start-title">
-        <div class="section-heading">
-          <span class="section-index" aria-hidden="true">03 / Первый запуск</span>
-          <h2 id="start-title">От загрузки<br><em>к работе.</em></h2>
-          <a class="text-link" href="https://github.com/keelbismark/OpenAntigravity/blob/main/PROXY_SETUP.md">Настройка своего прокси ↗</a>
+      <!-- OPERATIONAL BOUNDARIES: what changes, what stays untouched, privileges, rollback -->
+      <section class="rail-section" id="boundaries" aria-labelledby="boundaries-title">
+        <span class="corner-sq corner-tl" aria-hidden="true"></span>
+        <span class="corner-sq corner-tr" aria-hidden="true"></span>
+
+        <div class="section-head">
+          <div>
+            <h2 id="boundaries-title">Границы системы и откат</h2>
+            <p class="section-sub">Без скрытых VPN-профилей: видно, какие файлы и правила меняются и как вернуть исходное состояние.</p>
+          </div>
+          <a class="text-link" href="https://github.com/keelbismark/OpenAntigravity/blob/main/docs/POSTMORTEM.md">Разбор инцидентов ↗</a>
         </div>
-        <div class="section-body">
-          <ol class="steps">
-            <li><h3>Установите редактор и утилиту</h3><p>Скачайте Google Antigravity отдельно, затем установите или распакуйте Open Antigravity.</p></li>
-            <li><h3>Настройте подключение</h3><p>Запустите утилиту, нажмите «Подключить Antigravity» и укажите свой сервер на вкладке «Прокси».</p></li>
-            <li><h3>Откройте Antigravity</h3><p>Войдите в Google-аккаунт и проверьте соединение. Журнал и диагностика доступны в утилите.</p></li>
-          </ol>
-          <details class="terminal">
-            <summary>Предпочитаете терминал?</summary>
-            <div class="terminal-content">
-              <p>Запуск TUI или подготовка AppImage. Команды также есть в <a href="https://github.com/keelbismark/OpenAntigravity#readme">документации</a>.</p>
-              <div class="command-options" role="group" aria-label="Выбор команды">
-                <button type="button" data-command="linux_tui" aria-pressed="true">Linux TUI</button>
-                <button type="button" data-command="win_tui" aria-pressed="false">PowerShell</button>
-                <button type="button" data-command="appimage" aria-pressed="false">AppImage</button>
-              </div>
-              <pre tabindex="0" aria-label="Команда запуска"><code id="cmd-text">curl -fsSL https://raw.githubusercontent.com/keelbismark/OpenAntigravity/main/tui.sh | sh</code></pre>
-              <div class="copy-row">
-                <button type="button" class="copy-button" id="copy-btn">Скопировать команду</button>
-                <span id="copy-status" role="status"></span>
-              </div>
-              <noscript><p>Другие команды доступны в документации. Для копирования выделите текст.</p></noscript>
+
+        <div class="disclosure-list">
+          <details class="disclosure-row" open>
+            <summary>
+              <span class="disc-tag">SCOPE</span>
+              <span class="disc-title">Что перенаправляется, а что идёт напрямую</span>
+              <span class="disc-plus" aria-hidden="true"></span>
+            </summary>
+            <div class="disc-body">
+              <p>Через локальный шлюз и ваш прокси проходят только целевые домены AI-моделей Google и запросы Language Server. Браузер, <code>git</code>, пакетные менеджеры и остальной трафик ОС используют прямое соединение.</p>
+            </div>
+          </details>
+
+          <details class="disclosure-row">
+            <summary>
+              <span class="disc-tag">PATCH</span>
+              <span class="disc-title">Какие изменения вносятся в редактор</span>
+              <span class="disc-plus" aria-hidden="true"></span>
+            </summary>
+            <div class="disc-body">
+              <p>Перед правкой создаются резервные копии оригинальных файлов. Патчер обновляет расширения IDE (<code>extension.js</code> / ASAR), бинарник Language Server (включая копию внутри WSL) и поддерживает их в актуальном состоянии через Watchdog после обновлений редактора.</p>
+            </div>
+          </details>
+
+          <details class="disclosure-row">
+            <summary>
+              <span class="disc-tag">PRIVILEGE</span>
+              <span class="disc-title">Когда нужны права администратора</span>
+              <span class="disc-plus" aria-hidden="true"></span>
+            </summary>
+            <div class="disc-body">
+              <p>Повышение прав требуется для системных правил маршрутизации DNS (NRPT / <code>hosts</code>), фоновой службы и автозапуска через Планировщик задач. В портативном режиме профили, логи и флаг режима остаются в папке <code>data/</code> рядом с бинарником.</p>
+            </div>
+          </details>
+
+          <details class="disclosure-row">
+            <summary>
+              <span class="disc-tag">ROLLBACK</span>
+              <span class="disc-title">Как диагностировать сбой и полностью откатиться</span>
+              <span class="disc-plus" aria-hidden="true"></span>
+            </summary>
+            <div class="disc-body">
+              <p>Команда <code>open_antigravity --check --json</code> выдаёт машинно-читаемый отчёт по DNS, портам и TLS. <code>open_antigravity --unpatch</code> восстанавливает оригинальные файлы из резервных копий и удаляет правила перенаправления.</p>
             </div>
           </details>
         </div>
       </section>
+
+      <!-- START & TERMINAL -->
+      <section class="rail-section" id="start" aria-labelledby="start-title">
+        <span class="corner-sq corner-tl" aria-hidden="true"></span>
+        <span class="corner-sq corner-tr" aria-hidden="true"></span>
+
+        <div class="section-head">
+          <div>
+            <h2 id="start-title">Запуск за три шага</h2>
+            <p class="section-sub">Одинаковый поток для GUI, терминального TUI и headless-скриптов.</p>
+          </div>
+          <a class="text-link" href="https://github.com/keelbismark/OpenAntigravity/blob/main/PROXY_SETUP.md">Свой прокси на VPS ↗</a>
+        </div>
+
+        <ol class="steps-rail">
+          <li>
+            <span class="step-code">STEP A</span>
+            <h3>Поставьте редактор и утилиту</h3>
+            <p>Установите Google Antigravity отдельно, затем запустите установщик или распакуйте портативный архив.</p>
+          </li>
+          <li>
+            <span class="step-code">STEP B</span>
+            <h3>Подключите свой прокси</h3>
+            <p>Нажмите «Подключить Antigravity» и задайте адрес (<code>user:pass@host:port</code> или список через <code>;</code> для Multi-Proxy Racing).</p>
+          </li>
+          <li>
+            <span class="step-code">STEP C</span>
+            <h3>Проверьте в диагностике</h3>
+            <p>Откройте Antigravity и войдите в аккаунт. Задержка, события Language Server и фильтры журнала всегда под рукой.</p>
+          </li>
+        </ol>
+
+        <div class="terminal-box">
+          <div class="terminal-head">
+            <div class="seg-dock seg-compact" role="group" aria-label="Выбор команды терминала">
+              <button type="button" class="seg-item" data-command="linux_tui" aria-pressed="true">Linux TUI</button>
+              <button type="button" class="seg-item" data-command="win_tui" aria-pressed="false">PowerShell</button>
+              <button type="button" class="seg-item" data-command="appimage" aria-pressed="false">AppImage</button>
+              <button type="button" class="seg-item" data-command="cli_status" aria-pressed="false">CLI JSON</button>
+            </div>
+            <button type="button" class="copy-btn" id="copy-btn">Скопировать</button>
+          </div>
+          <pre tabindex="0" aria-label="Команда запуска"><code id="cmd-text">curl -fsSL https://raw.githubusercontent.com/keelbismark/OpenAntigravity/main/tui.sh | sh</code></pre>
+          <div class="terminal-foot">
+            <span class="mono-meta">SHELL / READY</span>
+            <span id="copy-status" class="inline-status" role="status"></span>
+          </div>
+        </div>
+      </section>
     </main>
 
-    <footer class="footer">
-      <div><a class="footer-title" href="./">Open Antigravity</a><p>Независимый проект <a href="https://github.com/keelbismark">KeelBismarck</a>.</p></div>
-      <div class="footer-links">
-        <a href="https://github.com/keelbismark/OpenAntigravity">Исходный код ↗</a>
-        <a href="https://github.com/keelbismark/OpenAntigravity/issues">Сообщить о проблеме ↗</a>
-        <a href="https://t.me/bismark_dev">Telegram ↗</a>
+    <footer class="site-footer rail-section">
+      <span class="corner-sq corner-tl" aria-hidden="true"></span>
+      <span class="corner-sq corner-tr" aria-hidden="true"></span>
+
+      <div class="footer-top">
+        <div>
+          <a class="footer-brand" href="#top">Open Antigravity</a>
+          <p class="footer-note">Независимый open-source проект <a href="https://github.com/keelbismark">KeelBismarck</a>. Лицензия MIT.</p>
+        </div>
+
+        <nav class="seg-dock seg-footer" aria-label="Ссылки проекта">
+          <a class="seg-item" href="https://github.com/keelbismark/OpenAntigravity">Исходный код ↗</a>
+          <a class="seg-item" href="https://github.com/keelbismark/OpenAntigravity/issues">Issues ↗</a>
+          <a class="seg-item" href="https://t.me/bismark_dev">Telegram ↗</a>
+        </nav>
       </div>
-      <p class="legal">Лицензия MIT. Проект не аффилирован с Google LLC. Google Antigravity устанавливается отдельно.</p>
+
+      <p class="legal">Проект не аффилирован с Google LLC. Google Antigravity устанавливается отдельно.</p>
     </footer>
   </div>
 </body>

@@ -125,7 +125,7 @@ pub(super) fn doctor_section(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(6.0);
             let badge_col = match diag_status {
                 crate::diag::DiagStatus::Ok => theme::OK,
-                crate::diag::DiagStatus::Warn => egui::Color32::from_rgb(230, 180, 50),
+                crate::diag::DiagStatus::Warn => theme::WARN,
                 crate::diag::DiagStatus::Fail => theme::BAD,
                 crate::diag::DiagStatus::Info => theme::TEXT,
             };
@@ -151,7 +151,7 @@ pub(super) fn doctor_section(app: &mut App, ui: &mut egui::Ui) {
                     egui::RichText::new("Рекомендованные исправления:")
                         .size(12.0)
                         .strong()
-                        .color(egui::Color32::from_rgb(235, 175, 45)),
+                        .color(theme::WARN),
                 );
                 ui.add_space(4.0);
 
@@ -613,19 +613,12 @@ pub(super) fn components_section(app: &mut App, ui: &mut egui::Ui) {
 
                 ui.horizontal(|ui| {
                     let has_path = row.path.is_some();
-                    let (dot_color, dot_symbol) = if has_path {
-                        (theme::OK, "✓")
-                    } else {
-                        (theme::SUBTLE, "—")
-                    };
-
-                    ui.label(
-                        egui::RichText::new(dot_symbol)
-                            .color(dot_color)
-                            .size(13.0)
-                            .strong(),
-                    );
-                    ui.add_space(2.0);
+                    let bar_color = if has_path { theme::OK } else { theme::LINE_STRONG };
+                    let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 28.0), egui::Sense::hover());
+                    if ui.is_rect_visible(bar_rect) {
+                        ui.painter().rect_filled(bar_rect, CornerRadius::same(1), bar_color);
+                    }
+                    ui.add_space(4.0);
 
                     // Allocate left text column with room reserved for right buttons
                     let reserved_w = if has_path { 180.0 } else { 84.0 };
@@ -904,10 +897,10 @@ pub(super) fn logs_screen(app: &mut App, ui: &mut egui::Ui, avail_h: f32) {
     ui.add_space(6.0);
     let card_h = (avail_h - 112.0).max(120.0);
     egui::Frame::new()
-        .fill(theme::CARD)
+        .fill(theme::SUNKEN)
         .corner_radius(CornerRadius::same(theme::RADIUS))
         .inner_margin(egui::Margin::same(10))
-        .stroke(Stroke::new(1.0, theme::CARD_BORDER))
+        .stroke(Stroke::new(1.0, theme::LINE))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::ScrollArea::vertical()
@@ -926,14 +919,25 @@ pub(super) fn logs_screen(app: &mut App, ui: &mut egui::Ui, avail_h: f32) {
                         return;
                     }
                     for (lvl, line) in visible {
-                        let color = match lvl {
-                            Level::Ok => theme::OK,
-                            Level::Err => theme::BAD,
-                            Level::Warn => theme::WARN,
-                            Level::Step => theme::TEXT,
-                            _ => theme::MUTED,
+                        let (bar_color, text_color) = match lvl {
+                            Level::Ok => (theme::OK, theme::TEXT),
+                            Level::Err => (theme::BAD, theme::BAD),
+                            Level::Warn => (theme::WARN, theme::WARN),
+                            Level::Step => (theme::ACCENT, theme::TEXT),
+                            _ => (theme::LINE_STRONG, theme::MUTED),
                         };
-                        ui.label(egui::RichText::new(line).size(11.5).monospace().color(color));
+                        ui.horizontal(|ui| {
+                            let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(2.0, 14.0), egui::Sense::hover());
+                            if ui.is_rect_visible(bar_rect) {
+                                ui.painter().rect_filled(bar_rect, CornerRadius::ZERO, bar_color);
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(line).size(11.5).monospace().color(text_color),
+                                )
+                                .wrap(),
+                            );
+                        });
                     }
                 });
         });

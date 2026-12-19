@@ -460,38 +460,126 @@ pub fn profile_pill(
     }
 }
 
-/// Standard egui buttons provide native focus, keyboard and pressed feedback.
+/// Recessed segmented navigation dock (`segmented-field-menu` pattern) backed
+/// by native egui buttons for focus, keyboard navigation and truncation.
 pub fn navigation_tabs<T: PartialEq + Copy>(
     ui: &mut egui::Ui,
     current: &mut T,
     options: &[(T, &str)],
 ) -> bool {
     let mut changed = false;
-    let gap = 4.0;
+    let gap = 2.0;
+    let pad = 3_i8;
     let count = options.len().max(1) as f32;
-    let width = ((ui.available_width() - gap * (count - 1.0)) / count).max(1.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (value, label) in options {
-            let selected = *current == *value;
-            let button = egui::Button::new(
-                egui::RichText::new(*label).size(13.0)
-                    .color(if selected { theme::ACCENT } else { theme::MUTED }),
-            )
-            .selected(selected)
-            .truncate()
-            .fill(if selected { theme::CARD } else { theme::BG })
-            .stroke(if selected { Stroke::new(1.0, theme::LINE) } else { Stroke::NONE })
-            .corner_radius(CornerRadius::same(theme::RADIUS_SMALL));
-            if ui.add_sized(egui::vec2(width, 32.0), button)
-                .on_hover_text(*label)
-                .clicked() && !selected {
-                *current = *value;
-                changed = true;
-            }
-        }
-    });
+    egui::Frame::new()
+        .fill(theme::SUNKEN)
+        .stroke(Stroke::new(1.0, theme::LINE))
+        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .inner_margin(egui::Margin::same(pad))
+        .show(ui, |ui| {
+            let width = ((ui.available_width() - gap * (count - 1.0)) / count).max(1.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (value, label) in options {
+                    let selected = *current == *value;
+                    let button = egui::Button::new(
+                        egui::RichText::new(*label).size(12.5).color(if selected {
+                            theme::ACCENT
+                        } else {
+                            theme::MUTED
+                        }),
+                    )
+                    .selected(selected)
+                    .truncate()
+                    .fill(if selected {
+                        theme::CARD
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .stroke(if selected {
+                        Stroke::new(1.0, theme::LINE_STRONG)
+                    } else {
+                        Stroke::NONE
+                    })
+                    .corner_radius(CornerRadius::same(theme::RADIUS_SMALL));
+                    if ui
+                        .add_sized(egui::vec2(width, 28.0), button)
+                        .on_hover_text(*label)
+                        .clicked()
+                        && !selected
+                    {
+                        *current = *value;
+                        changed = true;
+                    }
+                }
+            });
+        });
     changed
+}
+
+/// Compact live routing thread (`IDE → Шлюз → Прокси → AI`, plus untouched system line).
+pub fn route_strip(
+    ui: &mut egui::Ui,
+    active: bool,
+    port: u16,
+    proxy_label: &str,
+    state_color: egui::Color32,
+) {
+    let height = 46.0;
+    let width = ui.available_width().max(220.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(theme::RADIUS_SMALL),
+        theme::SUNKEN,
+        Stroke::new(1.0, theme::LINE),
+        egui::StrokeKind::Inside,
+    );
+
+    let act_t = theme::ease(ui.ctx(), ui.id().with("route_strip_state"), active, 0.18);
+    let route_col = lerp_color(theme::LINE_STRONG, state_color, act_t);
+    let core_col = lerp_color(theme::SUBTLE, state_color, act_t);
+    let pad_x = 28.0;
+    let y_ai = rect.top() + 17.0;
+    let x0 = rect.left() + pad_x;
+    let x3 = rect.right() - pad_x;
+    let step = (x3 - x0) / 3.0;
+    let xs = [x0, x0 + step, x0 + step * 2.0, x3];
+
+    painter.line_segment([egui::pos2(xs[0], y_ai), egui::pos2(xs[3], y_ai)], Stroke::new(1.5, route_col));
+
+    let port_text = format!(":{port}");
+    let labels = ["IDE", port_text.as_str(), proxy_label, "AI"];
+    let label_font = egui::FontId::monospace(10.0);
+    for (i, &x) in xs.iter().enumerate() {
+        let center = egui::pos2(x, y_ai);
+        let box_rect = egui::Rect::from_center_size(center, egui::vec2(10.0, 10.0));
+        let box_fill = if active && i == 1 {
+            theme::ACCENT_SUBTLE
+        } else {
+            theme::BG
+        };
+        painter.rect(
+            box_rect,
+            CornerRadius::same(2),
+            box_fill,
+            Stroke::new(1.2, route_col),
+            egui::StrokeKind::Inside,
+        );
+        painter.circle_filled(center, 2.0, core_col);
+        painter.text(
+            egui::pos2(x, rect.bottom() - 8.0),
+            egui::Align2::CENTER_CENTER,
+            labels[i],
+            label_font.clone(),
+            if active { theme::MUTED } else { theme::SUBTLE },
+        );
+    }
 }
 
 /// How far a pressed control has been compressed, 0.0..=1.0. The same eased

@@ -131,7 +131,7 @@ pub(super) fn hero_status_card(app: &mut App, ui: &mut egui::Ui) {
         )
     };
 
-    let _accent = match h.tone {
+    let status_accent = match h.tone {
         Tone::Ok => theme::OK,
         Tone::Wait => theme::ACCENT,
         Tone::Fixing => theme::WARN,
@@ -210,6 +210,22 @@ pub(super) fn hero_status_card(app: &mut App, ui: &mut egui::Ui) {
                     );
                 });
             });
+
+            // Compact live routing thread inside the status card (shared visual language with site).
+            ui.add_space(10.0);
+            let proxy_label = if let Some(rtt) = app.last_rtt {
+                format!("{rtt}ms")
+            } else if app
+                .status
+                .as_ref()
+                .map(|s| s.get(Cap::OwnProxy).is_on())
+                .unwrap_or(true)
+            {
+                "Proxy".to_string()
+            } else {
+                "Direct".to_string()
+            };
+            widgets::route_strip(ui, is_active, crate::proxy::port(), &proxy_label, status_accent);
 
             // Middle: Metrics / Status strip (when connected or telemetry available)
             if is_active || app.last_rtt.is_some() || app.proxy_test_running {

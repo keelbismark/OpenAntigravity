@@ -1,40 +1,44 @@
 //! One place for every colour, radius and spacing the GUI uses.
 //!
-//! A compact desktop utility: neutral surfaces, system UI typography and a
-//! restrained action accent. Status colours are reserved for operational state.
+//! Precision Signal Gate (shared with DESIGN.md and docs/style.css): deep
+//! neutral graphite surfaces, system UI typography, tabular monospace metrics,
+//! one action accent (#7EB4FF), and state colours reserved strictly for live
+//! operational state.
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
-/// Neutral desktop background.
-pub const BG: Color32 = Color32::from_rgb(0x17, 0x19, 0x1D);
-/// Slightly raised surface for grouped controls.
-pub const CARD: Color32 = Color32::from_rgb(0x1E, 0x21, 0x27);
-pub const CARD_BORDER: Color32 = Color32::from_rgb(0x34, 0x3A, 0x44);
-/// A control inside a card (text field, inactive switch track, charts).
-pub const SUNKEN: Color32 = Color32::from_rgb(0x13, 0x16, 0x1B);
-/// Hairline between rows and subtle borders.
-pub const LINE: Color32 = Color32::from_rgb(0x34, 0x3A, 0x44);
+/// Primary window background (DESIGN.md --bg).
+pub const BG: Color32 = Color32::from_rgb(0x0D, 0x0F, 0x12);
+/// Raised panel surface for cards and active navigation segment (--card).
+pub const CARD: Color32 = Color32::from_rgb(0x14, 0x17, 0x1C);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(0x25, 0x2A, 0x33);
+/// Recessed well for inputs, logs, and inactive switch/nav tracks (--sunken).
+pub const SUNKEN: Color32 = Color32::from_rgb(0x09, 0x0B, 0x0E);
+/// Hairline between rows and subtle structural borders (--line).
+pub const LINE: Color32 = Color32::from_rgb(0x25, 0x2A, 0x33);
+/// Stronger hairline for active segments and hover borders (--line-strong).
+pub const LINE_STRONG: Color32 = Color32::from_rgb(0x3B, 0x44, 0x54);
 
-/// Primary control and content text.
-pub const TEXT: Color32 = Color32::from_rgb(0xE7, 0xEA, 0xF0);
-/// Secondary text: descriptions, paths and hints.
-pub const MUTED: Color32 = Color32::from_rgb(0xA8, 0xB0, 0xBE);
-/// Very subtle text.
-pub const SUBTLE: Color32 = Color32::from_rgb(0x93, 0x9E, 0xAF);
+/// Primary control and content text (--text).
+pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xED, 0xF3);
+/// Secondary text: descriptions, paths and hints (--muted).
+pub const MUTED: Color32 = Color32::from_rgb(0xA6, 0xB0, 0xBD);
+/// Subtle metadata, section labels, timestamps (--subtle; >= 5.5:1 on CARD).
+pub const SUBTLE: Color32 = Color32::from_rgb(0x8A, 0x96, 0xA6);
 
-/// Action accent, deliberately separate from the green success state.
-pub const ACCENT: Color32 = Color32::from_rgb(0x88, 0xAF, 0xF5);
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xA8, 0xC5, 0xFA);
-pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x28, 0x34, 0x49);
+/// Single action/focus/route accent (--accent).
+pub const ACCENT: Color32 = Color32::from_rgb(0x7E, 0xB4, 0xFF);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xA2, 0xCA, 0xFF);
+pub const ACCENT_SUBTLE: Color32 = Color32::from_rgb(0x1B, 0x27, 0x38);
 
-/// "On / succeeded": distinct from the action accent.
-pub const OK: Color32 = Color32::from_rgb(0x78, 0xC4, 0x99);
+/// "On / succeeded": reserved strictly for live healthy status (--ok).
+pub const OK: Color32 = Color32::from_rgb(0x5B, 0xD1, 0x8F);
 #[allow(dead_code)]
-pub const OK_SUBTLE: Color32 = Color32::from_rgb(0x05, 0x2E, 0x16);
-/// "Needs attention".
-pub const WARN: Color32 = Color32::from_rgb(0xE4, 0xB7, 0x70);
-/// "Off / failed".
-pub const BAD: Color32 = Color32::from_rgb(0xE0, 0x88, 0x7F);
+pub const OK_SUBTLE: Color32 = Color32::from_rgb(0x0A, 0x26, 0x18);
+/// "Needs attention / retry" (--warn).
+pub const WARN: Color32 = Color32::from_rgb(0xE9, 0xB9, 0x66);
+/// "Off / failed / blocked" (--bad).
+pub const BAD: Color32 = Color32::from_rgb(0xEF, 0x7D, 0x75);
 
 pub const RADIUS: u8 = 6;
 pub const RADIUS_SMALL: u8 = 4;
