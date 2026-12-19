@@ -8,23 +8,27 @@ All autonomous agents must operate in **Mode A (Quality > Speed)** by default.
 
 ## 1. Project Identity & Architecture
 
-Open Antigravity is a high-performance, zero-external-dependency portable utility written in Rust. It selectively routes traffic between the Google Antigravity editor/CLI and Google AI backend services without routing general system traffic.
+Open Antigravity is a single-binary portable utility written in Rust (no WebView2, GTK, or external runtime required). It selectively routes traffic between the Google Antigravity editor/CLI and Google AI backend services without routing general system traffic.
 
 ### Primary Data Flow & Subsystems
 - **Selective Network Gate (`src/network/`)**:
-  - `dns_forwarder.rs` / `doh.rs`: Intercepts DNS queries for targeted Google AI domains.
-  - `resolvers/`: Multi-provider racing DNS resolution with live substitution verification.
-  - `proxy.rs`: Local HTTP/CONNECT loopback proxy (127.0.0.1) forwarding Google API endpoints.
-  - `routes.rs`: Route health table, failure penalties, and latency tracking.
+  - `dns_forwarder/mod.rs` & `doh/mod.rs`: Intercepts DNS queries for targeted Google AI domains with DoH dynamic address support.
+  - `resolvers/`: Multi-provider racing DNS resolution (`engine.rs`, `providers.rs`, `verdict.rs`, `endpoints.rs` for live DNS-AI feed refresh).
+  - `proxy/mod.rs`: Local HTTP/CONNECT loopback proxy (`127.0.0.1`) forwarding Google API endpoints.
+  - `routes/mod.rs`: Route health table, failure penalties, and latency tracking.
 - **Patcher & Watchdog (`src/patcher/`)**:
   - `ide.rs` & `asar.rs`: Patches IDE Electron extension bundles and manifests safely with backup files.
   - `binary.rs`: Hex pattern matching and atomic byte substitution in `agy` language server binaries.
   - `watchdog.rs`: Directory settle monitor detecting editor updates and auto-reapplying patches.
+- **Core & Updates (`src/core/`)**:
+  - `update/mod.rs`: Release feed checking, auto-update verification, and allowlisted HTTPS `fetch_document`.
+  - `ops/`: Worker loop, status snapshots, apply actions, and capability contracts.
+  - `ls_log/`: Language Server activity log parser and live event telemetry.
 - **Platform Integration (`src/platform/`)**:
-  - Windows: Name Resolution Policy Table (NRPT) rules, scheduled task service, UAC elevation helpers.
+  - Windows: Name Resolution Policy Table (NRPT) rules, scheduled task service, UAC elevation helpers, WSL patching (`wsl_patch.rs`).
   - Linux / SteamOS: Hosts-based forwarding, desktop files, D-Bus StatusNotifierItem (KDE/GNOME).
 - **Presentation (`src/gui/`, `src/tui/`)**:
-  - GUI: Pure Rust immediate-mode `eframe`/`egui` with DirectX 12 (WARP fallback) on Windows and Glow/OpenGL on Linux.
+  - GUI: Pure Rust immediate-mode `eframe`/`egui` with DirectX 12 (WARP fallback) on Windows and Glow/OpenGL on Linux; journal search/filtering in `log_view.rs`; shared tokens in `theme.rs`.
   - TUI: Terminal interface built with `ratatui` + `crossterm` for headless/SSH environments.
 
 ---

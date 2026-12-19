@@ -1,8 +1,20 @@
 # Roadmap
 
-> Статус: **v1.6.0** — все пункты предыдущего роадмапа закрыты или сведены
-> к наблюдаемым остаткам. Правило файла — **Evidence Before Assertions**:
-> каждый пункт от измеренного симптома. История — [docs/POSTMORTEM.md](docs/POSTMORTEM.md).
+> Статус: **v1.7.1** (+ WIP в рабочем дереве: динамический фид адресов DNS-AI) —
+> все пункты предыдущих этапов закрыты или сведены к наблюдаемым остаткам.
+> Правило файла — **Evidence Before Assertions**: каждый пункт от измеренного
+> симптома. История — [docs/POSTMORTEM.md](docs/POSTMORTEM.md), заметки релизов —
+> `docs/releases/`.
+
+## Актуальное: v1.7.0 – v1.7.1 и рабочее дерево
+
+| Пункт | Что сделано | Проверка |
+|---|---|---|
+| Поиск и фильтр журнала (v1.7.0) | Поиск без учёта регистра (включая кириллицу), фильтр ошибок/предупреждений, копирование только видимых строк, отключаемая автопрокрутка | `src/gui/log_view.rs` |
+| Компактный GUI и контраст (v1.7.1) | Возврат к компактному окну `520 × 720`, ограничение ширины вкладок, тест контраста `>= 4.5:1` и тест переполнения на `480/520 px` | `src/gui/theme.rs`, `src/gui/widgets.rs` |
+| Независимый от сети тест прогрева (v1.7.1) | `dead_addrs_with_probe` в `resolvers/verdict.rs`, чтобы VPN/прокси не ломали проверку политики кэша | `the_warm_path_re_probes_instead_of_trusting_what_it_knows` |
+| Динамический фид DNS-AI (WIP) | `endpoints.rs` + `fetch_document` с HTTPS/allowlist на каждый редирект, bootstrap serial 10, TTL 24 ч, RAII-сброс `IN_FLIGHT`, отклонение `2001:db8::/32` | `src/network/resolvers/tests.rs`, `src/network/doh/tests.rs`, `src/core/update/tests.rs` |
+| Единая дизайн-система Precision Signal Gate | Сведение сайта (`docs/`), desktop GUI (`src/gui/`) и TUI (`src/tui/`) к общим токенам, схеме маршрута и `DESIGN.md` | `cargo test`, `qed check`, визуальная проверка |
 
 ## Закрыто в v1.6.0
 
