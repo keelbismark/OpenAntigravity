@@ -174,10 +174,33 @@ fn run_worker(
                 let name = name.trim().to_string();
                 let address = address.trim().to_string();
                 if !name.is_empty() && !address.is_empty() {
+                    if let Err(e) = crate::upstream::parse_multiple(&address) {
+                        ctx.log(Level::Err, format!("Неверный адрес прокси: {e}"));
+                        continue;
+                    }
                     if let Some(pos) = ctx.settings.proxy_profiles.iter().position(|p| p.name == name) {
                         ctx.settings.proxy_profiles[pos].address = address;
                     } else {
                         ctx.settings.proxy_profiles.push(crate::settings::ProxyProfile { name, address });
+                    }
+                    ctx.settings.save();
+                    push_status(&mut ctx, Scan::System);
+                }
+            }
+            Cmd::UpdateProxyProfile { index, name, address } => {
+                let name = name.trim().to_string();
+                let address = address.trim().to_string();
+                if index < ctx.settings.proxy_profiles.len() && !name.is_empty() && !address.is_empty() {
+                    if let Err(e) = crate::upstream::parse_multiple(&address) {
+                        ctx.log(Level::Err, format!("Неверный адрес прокси: {e}"));
+                        continue;
+                    }
+                    let old_addr = ctx.settings.proxy_profiles[index].address.clone();
+                    ctx.settings.proxy_profiles[index].name = name;
+                    ctx.settings.proxy_profiles[index].address = address.clone();
+                    let active_addr = ctx.last.as_ref().map(|s| s.own_proxy_text.trim().to_string());
+                    if active_addr.as_deref() == Some(old_addr.trim()) {
+                        set_own_proxy(&mut ctx, &address);
                     }
                     ctx.settings.save();
                     push_status(&mut ctx, Scan::System);

@@ -209,6 +209,7 @@ pub enum Cmd {
     ForgetPath(PathBuf),
     SetOwnProxy(String),
     SaveProxyProfile { name: String, address: String },
+    UpdateProxyProfile { index: usize, name: String, address: String },
     DeleteProxyProfile(usize),
     SelectProxyProfile(usize),
     SetProvider(String, bool),

@@ -133,6 +133,21 @@ pub struct App {
     pub new_profile_name: String,
     /// UI toggle for adding a new profile.
     pub show_add_profile: bool,
+    /// Inline proxy profile editor state: (index, name, address).
+    pub editing_profile: Option<(usize, String, String)>,
+    /// Expanded row index inside Diagnostics AI request stream.
+    pub expanded_turn_idx: Option<usize>,
+    /// One-shot flag to focus the log search input after Ctrl+F.
+    pub focus_log_search: bool,
+    /// Background batch test for all saved proxy profiles.
+    profile_test_tx: std::sync::mpsc::Sender<(String, Result<u64, String>, bool)>,
+    profile_test_rx: Receiver<(String, Result<u64, String>, bool)>,
+    pub profile_tests_running: bool,
+    pub profile_test_results: std::collections::BTreeMap<String, Result<u64, String>>,
+    /// Tracks last winning upstream in Multi-Proxy Racing to alert on failover.
+    last_winning_upstream: Option<String>,
+    /// Transient failover notice shown in the UI when a racing node drops out.
+    pub failover_notice: Option<(std::time::Instant, String)>,
     /// Last time an automatic background ping check ran.
     pub last_ping_time: Option<std::time::Instant>,
     /// Notification text for copied terminal proxy environment and timestamp.
@@ -160,6 +175,7 @@ impl App {
         let (manual_tx, manual_rx) = channel();
         let (diag_tx, diag_rx) = channel();
         let (proxy_test_tx, proxy_test_rx) = channel();
+        let (profile_test_tx, profile_test_rx) = channel();
 
         // The worker wakes the UI itself: egui sleeps until something asks it to
         // repaint, so an event that only lands in a channel is an event the user
@@ -243,6 +259,15 @@ impl App {
             last_diag_report: None,
             new_profile_name: String::new(),
             show_add_profile: false,
+            editing_profile: None,
+            expanded_turn_idx: None,
+            focus_log_search: false,
+            profile_test_tx,
+            profile_test_rx,
+            profile_tests_running: false,
+            profile_test_results: std::collections::BTreeMap::new(),
+            last_winning_upstream: None,
+            failover_notice: None,
             last_ping_time: None,
             terminal_env_copied: None,
             activity_summary: None,
@@ -293,6 +318,111 @@ impl App {
                 ctx.request_repaint();
             })
             .ok();
+    }
+
+    /// Probes every saved proxy profile (capped at 16, chunks of 4 threads)
+    /// and streams each `(address, result, is_last)` back to the GUI.
+    pub fn start_all_profile_tests(&mut self, ctx: &egui::Context) {
+        if self.profile_tests_running {
+            return;
+        }
+        let Some(st) = &self.status else { return };
+        let addrs: Vec<String> = st
+            .proxy_profiles
+            .iter()
+            .take(16)
+            .map(|p| p.address.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect();
+        if addrs.is_empty() {
+            return;
+        }
+        self.profile_tests_running = true;
+        self.profile_test_results.clear();
+        let tx = self.profile_test_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("profile-tests".to_string())
+            .spawn(move || {
+                let total = addrs.len();
+                let mut done = 0usize;
+                for chunk in addrs.chunks(4) {
+                    std::thread::scope(|s| {
+                        let handles: Vec<_> = chunk
+                            .iter()
+                            .map(|addr| {
+                                let a = addr.clone();
+                                s.spawn(move || {
+                                    let t0 = std::time::Instant::now();
+                                    let res = crate::upstream::parse_multiple(&a).and_then(|list| {
+                                        let Some(up) = list.first() else {
+                                            return Err("пустой адрес".to_string());
+                                        };
+                                        let _sock = crate::upstream::open(
+                                            up,
+                                            "daily-cloudcode-pa.googleapis.com",
+                                            443,
+                                            std::time::Duration::from_secs(4),
+                                        )?;
+                                        Ok(t0.elapsed().as_millis() as u64)
+                                    });
+                                    (a, res)
+                                })
+                            })
+                            .collect();
+                        for h in handles {
+                            done += 1;
+                            if let Ok((a, res)) = h.join() {
+                                let _ = tx.send((a, res, done >= total));
+                                ctx.request_repaint();
+                            }
+                        }
+                    });
+                }
+                if done == 0 {
+                    let _ = tx.send((String::new(), Err("нет адресов".to_string()), true));
+                    ctx.request_repaint();
+                }
+            })
+            .ok();
+    }
+
+    fn check_racing_failover(&mut self) {
+        let ranked = crate::upstream::get_ranked_upstreams();
+        if ranked.len() <= 1 {
+            self.last_winning_upstream = ranked.first().map(|u| u.display());
+            return;
+        }
+        let Some(winner) = ranked.first() else { return };
+        let Some(winner_score) = crate::upstream::get_upstream_score(winner) else {
+            return;
+        };
+        if winner_score.err.is_some() {
+            return;
+        }
+        let winner_name = winner.display();
+        if let Some(prev) = &self.last_winning_upstream {
+            if prev != &winner_name {
+                let prev_failed = ranked.iter().any(|u| {
+                    u.display() == *prev
+                        && crate::upstream::get_upstream_score(u).is_some_and(|s| s.err.is_some())
+                });
+                if prev_failed {
+                    let msg = format!(
+                        "Узел {prev} недоступен — трафик переключён на {winner_name}"
+                    );
+                    if self.log.len() >= LOG_LIMIT {
+                        self.log.remove(0);
+                    }
+                    self.log.push((Level::Warn, msg.clone()));
+                    self.failover_notice = Some((std::time::Instant::now(), msg.clone()));
+                    if self.tray_hidden {
+                        crate::platform::notify::send("Open Antigravity", &msg);
+                    }
+                }
+            }
+        }
+        self.last_winning_upstream = Some(winner_name);
     }
 
     pub fn start_proxy_test(&mut self, ctx: &egui::Context) {
@@ -561,6 +691,17 @@ impl App {
                 self.manual_result = None;
             }
         }
+        while let Ok((addr, res, is_done)) = self.profile_test_rx.try_recv() {
+            if !addr.is_empty() {
+                if self.profile_test_results.len() >= 32 {
+                    self.profile_test_results.clear();
+                }
+                self.profile_test_results.insert(addr, res);
+            }
+            if is_done {
+                self.profile_tests_running = false;
+            }
+        }
         while let Ok(res) = self.proxy_test_rx.try_recv() {
             self.proxy_test_running = false;
             if let Ok((rtt, _)) = &res {
@@ -572,6 +713,12 @@ impl App {
                 }
             }
             self.proxy_test_result = Some((res, std::time::Instant::now()));
+            self.check_racing_failover();
+        }
+        if let Some((at, _)) = &self.failover_notice {
+            if at.elapsed() > std::time::Duration::from_secs(20) {
+                self.failover_notice = None;
+            }
         }
         if let Some((_, at)) = &self.proxy_test_result {
             if at.elapsed() > std::time::Duration::from_secs(30) {
@@ -632,18 +779,22 @@ impl App {
             }
         }
 
-        // Keep the tray menu's status label in sync with the worker.
-        if let Some(items) = &self.tray_items {
-            let label = if let Some(st) = &self.status {
+        // Keep the tray menu's status label, toggle action, and profiles in sync.
+        if let Some(items) = &mut self.tray_items {
+            let (label, active) = if let Some(st) = &self.status {
+                let on = st.client_patch.is_on() || st.local_proxy.is_on();
                 if st.client_patch.is_on() {
-                    "Статус: разблокировано ✓"
+                    ("Статус: разблокировано", on)
                 } else {
-                    "Статус: обход выключен"
+                    ("Статус: обход выключен", on)
                 }
             } else {
-                "Статус: ожидание…"
+                ("Статус: ожидание…", false)
             };
-            tray::update_status_label(items, label);
+            tray::update_controls(items, label, active);
+            if let Some(st) = &self.status {
+                tray::sync_profiles(items, &st.proxy_profiles, &self.own_proxy_input);
+            }
         }
     }
 
@@ -660,6 +811,27 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            tray::TrayAction::ToggleGate => {
+                let active = self
+                    .status
+                    .as_ref()
+                    .is_some_and(|st| st.client_patch.is_on() || st.local_proxy.is_on());
+                if active {
+                    self.worker.send(Cmd::DisableAll);
+                } else {
+                    self.worker.send(Cmd::EnableAll);
+                }
+            }
+            tray::TrayAction::SelectProfile(idx) => {
+                if let Some(p) = self
+                    .status
+                    .as_ref()
+                    .and_then(|st| st.proxy_profiles.get(idx))
+                {
+                    self.own_proxy_input = p.address.clone();
+                }
+                self.worker.send(Cmd::SelectProxyProfile(idx));
             }
             tray::TrayAction::Quit => {
                 // Real exit — do not intercept this close.
@@ -685,6 +857,75 @@ impl App {
                 crate::platform::notify::send("Open Antigravity", "Language Server перезапущен");
             }
         }
+    }
+
+    fn apply_shortcuts(&mut self, ctx: &egui::Context) {
+        let action = ctx.input(|i| {
+            if i.key_pressed(egui::Key::Escape) {
+                return Some(Shortcut::Escape);
+            }
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            let pressed = [
+                (egui::Key::Num1, Shortcut::Tab(Tab::Main)),
+                (egui::Key::Num2, Shortcut::Tab(Tab::Proxy)),
+                (egui::Key::Num3, Shortcut::Tab(Tab::Doctor)),
+                (egui::Key::Num4, Shortcut::Tab(Tab::Logs)),
+                (egui::Key::F, Shortcut::FocusLogSearch),
+            ];
+            for (k, act) in pressed {
+                if i.key_pressed(k) {
+                    return map_shortcut(ctrl, act);
+                }
+            }
+            None
+        });
+        match action {
+            Some(Shortcut::Tab(tab)) => self.current_tab = tab,
+            Some(Shortcut::FocusLogSearch) => {
+                self.current_tab = Tab::Logs;
+                self.focus_log_search = true;
+            }
+            Some(Shortcut::Escape) => {
+                if self.show_changelog_modal {
+                    self.show_changelog_modal = false;
+                } else if self.path_dialog.is_some() {
+                    self.path_dialog = None;
+                    self.path_dialog_error = None;
+                } else if self.editing_profile.is_some() {
+                    self.editing_profile = None;
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortcut {
+    Tab(Tab),
+    FocusLogSearch,
+    Escape,
+}
+
+fn map_shortcut(ctrl: bool, target: Shortcut) -> Option<Shortcut> {
+    if ctrl { Some(target) } else { None }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_require_ctrl_for_tabs_and_search() {
+        assert_eq!(map_shortcut(false, Shortcut::Tab(Tab::Main)), None);
+        assert_eq!(
+            map_shortcut(true, Shortcut::Tab(Tab::Proxy)),
+            Some(Shortcut::Tab(Tab::Proxy))
+        );
+        assert_eq!(
+            map_shortcut(true, Shortcut::FocusLogSearch),
+            Some(Shortcut::FocusLogSearch)
+        );
     }
 }
 
@@ -815,6 +1056,8 @@ impl eframe::App for App {
         // paints only as far down as the contents reach, and the rest of the
         // window shows eframe's clear colour instead — a visible seam across the
         // window wherever the screen is shorter than it is.
+        self.apply_shortcuts(ui.ctx());
+
         let avail = ui.available_size();
         let frame = egui::Frame::central_panel(&ui.style().clone())
             .fill(theme::BG)

@@ -11,7 +11,7 @@
 //! live as long as the app.  Menu-click and icon-click events are polled each
 //! frame in `drain_tray_events`.
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::gui::icon;
@@ -21,6 +21,10 @@ use crate::gui::icon;
 pub(super) struct TrayItems {
     pub open: MenuItem,
     pub status: MenuItem,
+    pub toggle_gate: MenuItem,
+    pub profiles_menu: Submenu,
+    pub profile_items: Vec<(usize, MenuItem)>,
+    pub profiles_sig: String,
     pub launch_antigravity: MenuItem,
     pub terminal: MenuItem,
     pub restart_ls: MenuItem,
@@ -34,6 +38,10 @@ pub(super) enum TrayAction {
     None,
     /// The user asked to show the window.
     Show,
+    /// The user asked to enable or disable the gateway/patch.
+    ToggleGate,
+    /// The user picked a saved proxy profile from the tray submenu.
+    SelectProfile(usize),
     /// The user asked to quit the application.
     Quit,
     /// The user asked to run diagnostics.
@@ -50,9 +58,17 @@ pub(super) enum TrayAction {
 /// asset is broken or the OS refused (e.g. no notification daemon on a
 /// headless session).  The caller keeps both values alive for the whole run.
 pub(super) fn build() -> Option<(TrayIcon, TrayItems)> {
+    let profiles_menu = Submenu::new("Профили прокси", true);
+    let empty_item = MenuItem::new("Нет сохранённых профилей", false, None);
+    let _ = profiles_menu.append(&empty_item);
+
     let items = TrayItems {
         open: MenuItem::new("Открыть", true, None),
         status: MenuItem::new("Статус: ожидание…", false, None),
+        toggle_gate: MenuItem::new("Включить шлюз", true, None),
+        profiles_menu,
+        profile_items: Vec::new(),
+        profiles_sig: String::new(),
         launch_antigravity: MenuItem::new("Запустить Antigravity", true, None),
         terminal: MenuItem::new("Терминал с прокси", true, None),
         restart_ls: MenuItem::new("Перезапустить Language Server", true, None),
@@ -63,10 +79,14 @@ pub(super) fn build() -> Option<(TrayIcon, TrayItems)> {
     let menu = Menu::new();
     menu.append(&items.open).ok()?;
     menu.append(&items.status).ok()?;
+    menu.append(&items.toggle_gate).ok()?;
+    menu.append(&items.profiles_menu).ok()?;
+    let _ = menu.append(&PredefinedMenuItem::separator());
     menu.append(&items.launch_antigravity).ok()?;
     menu.append(&items.terminal).ok()?;
     menu.append(&items.restart_ls).ok()?;
     menu.append(&items.diag).ok()?;
+    let _ = menu.append(&PredefinedMenuItem::separator());
     menu.append(&items.quit).ok()?;
 
     let ico = icon::tray_icon()?;
@@ -118,6 +138,14 @@ pub(super) fn drain(items: &TrayItems) -> TrayAction {
         if ev.id == items.open.id() {
             return TrayAction::Show;
         }
+        if ev.id == items.toggle_gate.id() {
+            return TrayAction::ToggleGate;
+        }
+        for (idx, item) in &items.profile_items {
+            if ev.id == item.id() {
+                return TrayAction::SelectProfile(*idx);
+            }
+        }
         if ev.id == items.launch_antigravity.id() {
             return TrayAction::LaunchAntigravity;
         }
@@ -138,11 +166,55 @@ pub(super) fn drain(items: &TrayItems) -> TrayAction {
     TrayAction::None
 }
 
-/// Update the "Статус: …" label in the tray menu to reflect the current
-/// operational state.  Called from `drain_events` whenever a new worker
-/// status snapshot arrives.
-pub(super) fn update_status_label(items: &TrayItems, label: &str) {
+/// Update the status label and toggle button text in the tray menu.
+pub(super) fn update_controls(items: &TrayItems, label: &str, active: bool) {
     items.status.set_text(label);
+    items.toggle_gate.set_text(if active {
+        "Отключить шлюз"
+    } else {
+        "Включить шлюз"
+    });
+}
+
+/// Rebuild the proxy-profiles submenu only when the profile list or active
+/// address actually changed, avoiding OS menu churn across frames.
+pub(super) fn sync_profiles(
+    items: &mut TrayItems,
+    profiles: &[crate::settings::ProxyProfile],
+    active_addr: &str,
+) {
+    let active_trimmed = active_addr.trim();
+    let mut sig = String::from(active_trimmed);
+    for p in profiles {
+        sig.push('\0');
+        sig.push_str(&p.name);
+        sig.push('=');
+        sig.push_str(p.address.trim());
+    }
+    if sig == items.profiles_sig {
+        return;
+    }
+    items.profiles_sig = sig;
+    while items.profiles_menu.remove_at(0).is_some() {}
+    items.profile_items.clear();
+
+    if profiles.is_empty() {
+        let empty = MenuItem::new("Нет сохранённых профилей", false, None);
+        let _ = items.profiles_menu.append(&empty);
+        return;
+    }
+    for (idx, prof) in profiles.iter().enumerate() {
+        let is_active = prof.address.trim() == active_trimmed;
+        let caption = if is_active {
+            format!("● {}", prof.name)
+        } else {
+            prof.name.clone()
+        };
+        let item = MenuItem::new(caption, true, None);
+        if items.profiles_menu.append(&item).is_ok() {
+            items.profile_items.push((idx, item));
+        }
+    }
 }
 
 #[cfg(test)]

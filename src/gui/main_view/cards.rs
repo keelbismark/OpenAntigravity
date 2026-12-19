@@ -159,6 +159,17 @@ pub(super) fn hero_status_card(app: &mut App, ui: &mut egui::Ui) {
                 &proxy_label,
                 status_accent,
             );
+
+            if let Some((at, msg)) = &app.failover_notice {
+                if at.elapsed() < Duration::from_secs(20) {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(msg)
+                            .size(11.0)
+                            .color(theme::WARN),
+                    );
+                }
+            }
         });
 
     let stage_rect = stage_resp.response.rect;

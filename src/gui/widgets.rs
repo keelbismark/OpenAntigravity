@@ -230,6 +230,7 @@ pub enum Icon {
     Bolt,
     Check,
     Play,
+    Edit,
 }
 
 /// Paints a crisp vector icon inside a target rect.
@@ -362,6 +363,20 @@ pub fn paint_icon(
                 egui::pos2(left + 3.0, bottom - 2.0),
             ];
             painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        Icon::Edit => {
+            painter.line_segment(
+                [egui::pos2(left + 2.0, bottom - 2.0), egui::pos2(right - 2.5, top + 2.5)],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(right - 4.0, top + 1.5), egui::pos2(right - 1.5, top + 4.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(left + 1.5, bottom - 1.5), egui::pos2(left + 4.0, bottom - 2.0)],
+                stroke,
+            );
         }
     }
 }
@@ -796,22 +811,20 @@ pub fn switch_row(
     changed
 }
 
-/// Renders a modern latency monitor / sparkline chart.
-#[allow(dead_code)]
+/// Renders a calm latency history chart with accurate min/avg/max readouts.
 pub fn latency_chart(
     ui: &mut egui::Ui,
     samples: &[u32],
     active_rtt: Option<u32>,
     label: &str,
 ) {
-    let height = 48.0;
+    let height = 52.0;
     let width = ui.available_width().max(160.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
 
-        // Background well with subtle border
         painter.rect(
             rect,
             CornerRadius::same(theme::RADIUS_SMALL),
@@ -824,27 +837,28 @@ pub fn latency_chart(
             let msg = if let Some(rtt) = active_rtt {
                 format!("{label}: {rtt} мс")
             } else {
-                format!("{label}: ожидание данных…")
+                format!("{label}: ожидание замеров…")
             };
-            let font = egui::FontId::proportional(12.0);
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 msg,
-                font,
-                theme::MUTED,
+                egui::FontId::proportional(11.5),
+                theme::SUBTLE,
             );
             return;
         }
 
-        let max_val = (*samples.iter().max().unwrap_or(&100)).max(80) as f32;
-        let min_val = (*samples.iter().min().unwrap_or(&0)) as f32;
-        let avg_val = (samples.iter().sum::<u32>() as f32 / samples.len() as f32).round() as u32;
+        let display_max = samples.iter().copied().max().unwrap_or(0);
+        let scale_max = display_max.max(80) as f32;
+        let min_val = samples.iter().copied().min().unwrap_or(0);
+        let avg_val = (samples.iter().map(|&v| v as u64).sum::<u64>() as f32 / samples.len() as f32)
+            .round() as u32;
 
         let padding_x = 8.0;
         let padding_y = 6.0;
         let graph_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + padding_x, rect.top() + 18.0),
+            egui::pos2(rect.left() + padding_x, rect.top() + 20.0),
             egui::pos2(rect.right() - padding_x, rect.bottom() - padding_y),
         );
 
@@ -855,19 +869,17 @@ pub fn latency_chart(
             graph_rect.width()
         };
 
-        // Compute points
         let points: Vec<egui::Pos2> = samples
             .iter()
             .enumerate()
             .map(|(i, &val)| {
                 let x = graph_rect.left() + i as f32 * step_x;
-                let norm = (val as f32 / max_val).clamp(0.05, 0.95);
+                let norm = (val as f32 / scale_max).clamp(0.06, 0.94);
                 let y = graph_rect.bottom() - norm * graph_rect.height();
                 egui::pos2(x, y)
             })
             .collect();
 
-        // Line color based on current latency
         let current = samples.last().copied().or(active_rtt).unwrap_or(0);
         let color = if current < 120 {
             theme::OK
@@ -877,11 +889,10 @@ pub fn latency_chart(
             theme::BAD
         };
 
-        // Draw soft gradient fill below line
         if points.len() >= 2 {
             let mut mesh = egui::Mesh::default();
-            let fill_color_top = color.gamma_multiply(0.25);
-            let fill_color_bot = color.gamma_multiply(0.02);
+            let fill_color_top = color.gamma_multiply(0.18);
+            let fill_color_bot = color.gamma_multiply(0.0);
 
             for i in 0..(points.len() - 1) {
                 let p1 = points[i];
@@ -899,26 +910,24 @@ pub fn latency_chart(
             }
             painter.add(egui::Shape::mesh(mesh));
 
-            // Draw line
             for i in 0..(points.len() - 1) {
-                painter.line_segment([points[i], points[i + 1]], Stroke::new(2.0, color));
+                painter.line_segment([points[i], points[i + 1]], Stroke::new(1.5, color));
             }
         }
 
-        // Pulse dot at the latest point
         if let Some(&last_pt) = points.last() {
-            painter.circle_filled(last_pt, 4.0, color);
-            painter.circle_filled(last_pt, 2.0, egui::Color32::WHITE);
+            painter.circle_filled(last_pt, 3.0, color);
         }
 
-        // Overlay text: current RTT & stats
-        let stats_text = format!("{label}: {current} мс · сред: {avg_val} мс · мин: {} · макс: {}", min_val as u32, max_val as u32);
+        let stats_text = format!(
+            "{label}: {current} мс · сред {avg_val} · мин {min_val} · макс {display_max}"
+        );
         painter.text(
             egui::pos2(rect.left() + 8.0, rect.top() + 4.0),
             egui::Align2::LEFT_TOP,
             stats_text,
-            egui::FontId::proportional(11.0),
-            theme::TEXT,
+            egui::FontId::monospace(10.5),
+            theme::MUTED,
         );
     }
 }
