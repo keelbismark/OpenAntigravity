@@ -136,6 +136,8 @@ pub struct Facts {
     /// The newest time Google asked for the account to be verified: how long
     /// ago, and the page it gave. `headline` decides whether it still stands.
     pub verify: Option<(Duration, String)>,
+    /// The newest non-regional client or account error in the last ten minutes.
+    pub client_error: Option<(Duration, crate::ls_log::NonRegionErrorKind)>,
 }
 
 /// How long a verification demand stays on the card with no answer after it.
@@ -230,6 +232,10 @@ impl Facts {
             net_ok: gate.net_ok,
             relay_exe: relay.map(|r| r.exe.clone()).unwrap_or_default(),
             verify: gate.verify.as_ref().map(|v| (aged(v.ago), v.url.clone())),
+            client_error: gate
+                .client_error
+                .as_ref()
+                .map(|e| (aged(e.ago), e.kind.clone())),
         }
     }
 }
@@ -632,6 +638,58 @@ pub fn headline(f: &Facts) -> Headline {
             title: "Оптимизация маршрута".into(),
             detail,
             action: None,
+        };
+    }
+
+    // Non-regional request/account errors must not be blamed on the bypass when
+    // newer than the last answer and not superseded by a newer region refusal.
+    let client_error = f.client_error.as_ref().filter(|(ago, _)| {
+        *ago <= crate::gate::RECENT
+            && f.answer.is_none_or(|a| *ago < a)
+            && f.refusal.is_none_or(|(r, _)| *ago <= r)
+    });
+    if let Some((ago, kind)) = client_error {
+        return match kind {
+            crate::ls_log::NonRegionErrorKind::MessageTooLarge { bytes, limit_mb } => {
+                let size_mb = format!("{:.3}", *bytes as f64 / 1_000_000.0);
+                let size = size_mb
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .replace('.', ",");
+                let limit = limit_mb.replace('.', ",");
+                Headline {
+                    tone: Tone::Action,
+                    title: "Запрос к модели слишком большой".into(),
+                    detail: format!(
+                        "Google отклонил запрос размером {size} МБ при лимите {limit} МБ \
+                         (ошибка 400, {}). Начните новый чат, сократите сообщение или отправьте \
+                         вложения по частям. Настройки шлюза менять не нужно.",
+                        ago_text(*ago)
+                    ),
+                    action: None,
+                }
+            }
+            crate::ls_log::NonRegionErrorKind::NoEligiblePlan => Headline {
+                tone: Tone::Action,
+                title: "Для аккаунта нет доступного плана Antigravity".into(),
+                detail: format!(
+                    "Google вернул пустой список планов для личной сессии ({}). \
+                     Проверьте выбранный аккаунт или доступность подписки — \
+                     настройки сетевого шлюза здесь не виноваты.",
+                    ago_text(*ago)
+                ),
+                action: None,
+            },
+            crate::ls_log::NonRegionErrorKind::NoPaidTier => Headline {
+                tone: Tone::Action,
+                title: "У аккаунта нет активного платного тарифа".into(),
+                detail: format!(
+                    "В ответе loadCodeAssist отсутствует платный тариф ({}). \
+                     Проверьте подписку или войдите в другой аккаунт Google.",
+                    ago_text(*ago)
+                ),
+                action: None,
+            },
         };
     }
 
@@ -1198,5 +1256,40 @@ mod tests {
             ..working()
         };
         assert_ne!(headline(&stale).action, Some(Action::Verify));
+    }
+
+    #[test]
+    fn non_region_client_error_explains_payload_and_plan_without_blaming_gateway() {
+        let too_large = Facts {
+            client_error: Some((
+                secs(30),
+                crate::ls_log::NonRegionErrorKind::MessageTooLarge {
+                    bytes: 37_529_697,
+                    limit_mb: "31.457".into(),
+                },
+            )),
+            answer: Some(secs(120)),
+            ..working()
+        };
+        let h = headline(&too_large);
+        assert_eq!(h.tone, Tone::Action);
+        assert_eq!(h.title, "Запрос к модели слишком большой");
+        assert!(h.detail.contains("37,53 МБ при лимите 31,457 МБ"));
+        assert_eq!(h.action, None);
+
+        let no_plan = Facts {
+            client_error: Some((secs(20), crate::ls_log::NonRegionErrorKind::NoEligiblePlan)),
+            ..working()
+        };
+        assert_eq!(
+            headline(&no_plan).title,
+            "Для аккаунта нет доступного плана Antigravity"
+        );
+
+        let superseded_by_answer = Facts {
+            answer: Some(secs(5)),
+            ..too_large
+        };
+        assert_eq!(headline(&superseded_by_answer).title, "Шлюз активен");
     }
 }

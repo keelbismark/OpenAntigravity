@@ -674,6 +674,7 @@ impl InstallState {
 
 const INSPECT_CHUNK_SIZE: usize = 1024 * 1024; // 1 MiB stream buffer
 
+#[cfg(test)]
 fn contains_subslice(data: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() {
         return true;
@@ -681,26 +682,7 @@ fn contains_subslice(data: &[u8], needle: &[u8]) -> bool {
     if data.len() < needle.len() {
         return false;
     }
-    // First-byte skip rather than `windows(k).any(..)`. The Language Server is
-    // ~150 MB and this runs over the whole of it twice per install, so the naive
-    // form costs a comparison per byte per needle; anchoring on the first byte
-    // turns almost all of them into one.
-    let first = needle[0];
-    let last = data.len() - needle.len();
-    let mut i = 0;
-    while i <= last {
-        match data[i..=last].iter().position(|b| *b == first) {
-            Some(off) => {
-                let at = i + off;
-                if &data[at..at + needle.len()] == needle {
-                    return true;
-                }
-                i = at + 1;
-            }
-            None => return false,
-        }
-    }
-    false
+    memchr::memmem::find(data, needle).is_some()
 }
 
 /// Inspects one binary file on disk in a streaming manner using a 1 MiB buffer
@@ -714,6 +696,8 @@ fn inspect_file_stream(bin_path: &Path, chunk_size: usize) -> FileState {
     let (unpatched, patched) = field_signatures();
     let max_needle = unpatched.len().max(patched.len());
     let overlap_len = max_needle.saturating_sub(1);
+    let patched_finder = memchr::memmem::Finder::new(&patched);
+    let unpatched_finder = memchr::memmem::Finder::new(&unpatched);
 
     let mut file = match fs::File::open(bin_path) {
         Ok(f) => f,
@@ -742,10 +726,10 @@ fn inspect_file_stream(bin_path: &Path, chunk_size: usize) -> FileState {
 
         let valid_len = overlap + bytes_read;
         let slice = &buf[..valid_len];
-        if contains_subslice(slice, &patched) {
+        if patched_finder.find(slice).is_some() {
             return FileState::Patched;
         }
-        if !found_unpatched && contains_subslice(slice, &unpatched) {
+        if !found_unpatched && unpatched_finder.find(slice).is_some() {
             found_unpatched = true;
         }
 
@@ -878,6 +862,43 @@ mod tests {
         let mut data = b"padineligible".to_vec();
         assert_eq!(replace_all(&mut data, b"ineligible", b"inexigible"), 1);
         assert_eq!(&data, b"padinexigible");
+    }
+
+    #[test]
+    fn contains_subslice_handles_empty_short_and_boundary_matches() {
+        assert!(contains_subslice(b"", b""));
+        assert!(contains_subslice(b"abc", b""));
+        assert!(!contains_subslice(b"ab", b"abc"));
+        assert!(contains_subslice(b"xxineligible", b"ineligible"));
+        assert!(!contains_subslice(b"xxineligibl", b"ineligible"));
+    }
+
+    #[test]
+    fn inspect_file_stream_finds_signatures_across_chunk_boundary() {
+        let dir = std::env::temp_dir().join(format!("oag_bin_stream_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let (unpatched, patched) = field_signatures();
+
+        let mut bytes_unpatched = vec![0xAA; 12];
+        bytes_unpatched.extend_from_slice(&unpatched);
+        bytes_unpatched.extend_from_slice(&[0xBB; 12]);
+        let path_u = dir.join("unpatched.bin");
+        fs::write(&path_u, &bytes_unpatched).expect("write unpatched");
+        assert_eq!(inspect_file_stream(&path_u, 16), FileState::Unpatched);
+
+        let mut bytes_patched = vec![0xAA; 13];
+        bytes_patched.extend_from_slice(&patched);
+        bytes_patched.extend_from_slice(&[0xBB; 12]);
+        let path_p = dir.join("patched.bin");
+        fs::write(&path_p, &bytes_patched).expect("write patched");
+        assert_eq!(inspect_file_stream(&path_p, 16), FileState::Patched);
+
+        let path_m = dir.join("missing.bin");
+        fs::write(&path_m, vec![0xCC; 40]).expect("write missing");
+        assert_eq!(inspect_file_stream(&path_m, 16), FileState::SignatureMissing);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

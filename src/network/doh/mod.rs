@@ -116,8 +116,8 @@ const IDLE_LIMIT: Duration = Duration::from_secs(20);
 
 /// Requests one connection carries before it is retired. Not a protocol limit:
 /// a bound on how long one TLS session, one HPACK context and one stream-id
-/// counter live, and a cheap one - a handshake per 500 queries.
-const MAX_REQUESTS: u32 = 500;
+/// counter live, cutting handshake churn 4x over the original 500 ceiling.
+const MAX_REQUESTS: u32 = 2000;
 
 /// Idle connections kept per address. More than one thread asks at once (the
 /// provider race, the warm loop, the client's own A and AAAA), so one would

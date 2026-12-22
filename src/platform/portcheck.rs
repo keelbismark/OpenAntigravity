@@ -248,19 +248,9 @@ pub fn listener_image(addr: SocketAddr) -> Option<String> {
     listener_holder(addr, Proto::Tcp).and_then(|h| h.by)
 }
 
-/// Every TCP listener on `addr`'s port, with the address each one holds.
-///
-/// The whole port is read rather than only the wanted address because the
-/// wildcard has to be ranked against the exact one, and a listener on another
-/// loopback address with the same port is neither of those - it does not stand
-/// in the way, and blaming it would send the user after the wrong program (a
-/// dev server on 127.0.0.1:443 while the door wants 127.65.71.1:443).
+/// Shared two-call sizing wrapper around Win32 `GetExtendedTcpTable` for IPv4.
 #[cfg(windows)]
-fn tcp_rows(addr: SocketAddr) -> Vec<(Ipv4Addr, u32)> {
-    let port = match addr {
-        SocketAddr::V4(a) => a.port(),
-        SocketAddr::V6(_) => return Vec::new(),
-    };
+fn extended_tcp_table_v4(class: u32) -> Vec<u32> {
     use std::ffi::c_void;
     #[link(name = "iphlpapi")]
     extern "system" {
@@ -274,37 +264,69 @@ fn tcp_rows(addr: SocketAddr) -> Vec<(Ipv4Addr, u32)> {
         ) -> u32;
     }
     const AF_INET: u32 = 2;
-    const TCP_TABLE_OWNER_PID_LISTENER: u32 = 3;
     const NO_ERROR: u32 = 0;
-    // MIB_TCPROW_OWNER_PID: state, local addr, local port, remote addr, remote
-    // port, pid - six u32s, after the table's one-u32 count.
-    const ROW: usize = 6;
 
     let mut size = 0u32;
     unsafe {
-        GetExtendedTcpTable(
-            std::ptr::null_mut(),
-            &mut size,
-            0,
-            AF_INET,
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        );
+        GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, AF_INET, class, 0);
     }
-    // A little slack: the table can grow between the two calls.
     let mut buf = vec![0u32; (size as usize / 4) + 64];
     let mut size = (buf.len() * 4) as u32;
     let rc = unsafe {
-        GetExtendedTcpTable(
-            buf.as_mut_ptr() as *mut c_void,
-            &mut size,
-            0,
-            AF_INET,
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        )
+        GetExtendedTcpTable(buf.as_mut_ptr() as *mut c_void, &mut size, 0, AF_INET, class, 0)
     };
     if rc != NO_ERROR {
+        return Vec::new();
+    }
+    buf
+}
+
+/// Established IPv4 TCP connections as `(local_ip, remote_ip, remote_port, pid)`.
+/// Reuses the same `GetExtendedTcpTable` binding as listener checks so `egress`
+/// never has to spawn PowerShell `Get-NetTCPConnection`.
+#[cfg(windows)]
+pub(crate) fn tcp_established_rows_v4() -> Vec<(Ipv4Addr, Ipv4Addr, u16, u32)> {
+    const TCP_TABLE_OWNER_PID_CONNECTIONS: u32 = 4;
+    const MIB_TCP_STATE_ESTAB: u32 = 5;
+    const ROW: usize = 6;
+    let buf = extended_tcp_table_v4(TCP_TABLE_OWNER_PID_CONNECTIONS);
+    if buf.is_empty() {
+        return Vec::new();
+    }
+    let count = (buf[0] as usize).min((buf.len() - 1) / ROW);
+    (0..count)
+        .filter_map(|i| {
+            let row = &buf[1 + i * ROW..1 + (i + 1) * ROW];
+            if row[0] != MIB_TCP_STATE_ESTAB {
+                return None;
+            }
+            let local_ip = Ipv4Addr::from(row[1].to_ne_bytes());
+            let remote_ip = Ipv4Addr::from(row[3].to_ne_bytes());
+            let remote_port = u16::from_be((row[4] & 0xFFFF) as u16);
+            Some((local_ip, remote_ip, remote_port, row[5]))
+        })
+        .collect()
+}
+
+/// Every TCP listener on `addr`'s port, with the address each one holds.
+///
+/// The whole port is read rather than only the wanted address because the
+/// wildcard has to be ranked against the exact one, and a listener on another
+/// loopback address with the same port is neither of those - it does not stand
+/// in the way, and blaming it would send the user after the wrong program (a
+/// dev server on 127.0.0.1:443 while the door wants 127.65.71.1:443).
+#[cfg(windows)]
+fn tcp_rows(addr: SocketAddr) -> Vec<(Ipv4Addr, u32)> {
+    let port = match addr {
+        SocketAddr::V4(a) => a.port(),
+        SocketAddr::V6(_) => return Vec::new(),
+    };
+    const TCP_TABLE_OWNER_PID_LISTENER: u32 = 3;
+    // MIB_TCPROW_OWNER_PID: state, local addr, local port, remote addr, remote
+    // port, pid - six u32s, after the table's one-u32 count.
+    const ROW: usize = 6;
+    let buf = extended_tcp_table_v4(TCP_TABLE_OWNER_PID_LISTENER);
+    if buf.is_empty() {
         return Vec::new();
     }
     let count = (buf[0] as usize).min((buf.len() - 1) / ROW);

@@ -44,6 +44,15 @@ mod http;
 use http::*;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
+const CACHE_FRESH_TTL: Duration = Duration::from_secs(30);
+const ERROR_BACKOFF: &[Duration] = &[
+    Duration::from_secs(30),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+];
+const PROGRESS_MIN_BYTES: usize = 64 * 1024;
+const PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(100);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 const IO_TIMEOUT: Duration = Duration::from_secs(6);
@@ -328,10 +337,40 @@ pub fn fetch_document(url: &str, allowed_hosts: &[&str]) -> Result<Vec<u8>, Stri
     Err(format!("слишком много перенаправлений (>{MAX_REDIRECTS})"))
 }
 
-/// Checks the feed, honouring `CHECK_INTERVAL` (8 hours) via the on-disk
-/// cache. `force = true` skips the cache — that is what the manual «Проверить
-/// обновления» button uses. An update returns `Ok(Some(info))`; a feed that
-/// matches the running version returns `Ok(None)`.
+/// Computes retry delay after consecutive check failures with deterministic
+/// bounded jitter (0..20%) so clients do not synchronize retries after an outage.
+fn backoff_delay(consecutive_errors: u32, jitter_seed: u64) -> Duration {
+    let idx = (consecutive_errors.saturating_sub(1) as usize).min(ERROR_BACKOFF.len() - 1);
+    let base_ms = ERROR_BACKOFF[idx].as_millis() as u64;
+    let jitter_window = base_ms / 5;
+    let jitter_ms = if jitter_window > 0 {
+        jitter_seed % jitter_window
+    } else {
+        0
+    };
+    Duration::from_millis(base_ms + jitter_ms)
+}
+
+fn write_cache_atomic(path: &std::path::Path, serialized: &str) -> io::Result<()> {
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let res = (|| -> io::Result<()> {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(serialized.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// Checks the feed, using the on-disk cache only within `CACHE_FRESH_TTL` for
+/// instant frame-0 startup display. `force = true` skips the cache — that is
+/// what the manual «Проверить обновления» button and live refresh use. An
+/// update returns `Ok(Some(info))`; a feed matching the running version returns
+/// `Ok(None)`.
 pub fn check_update_cached(force: bool) -> Result<Option<UpdateInfo>, String> {
     let url = update_url()
         .ok_or_else(|| "URL проверки обновлений не задан (OAG_UPDATE_URL)".to_string())?;
@@ -346,12 +385,12 @@ pub fn check_update_cached(force: bool) -> Result<Option<UpdateInfo>, String> {
             if let Ok(cached) = serde_json::from_str::<CachedCheck>(&data) {
                 if cached.url == url && now_unix >= cached.checked_at_unix {
                     let elapsed = Duration::from_secs(now_unix - cached.checked_at_unix);
-                    if cached.info.is_newer_than_current() {
-                        if elapsed < Duration::from_secs(30) {
-                            return Ok(Some(cached.info));
-                        }
-                    } else if elapsed < Duration::from_secs(30) {
-                        return Ok(None);
+                    if elapsed < CACHE_FRESH_TTL {
+                        return if cached.info.is_newer_than_current() {
+                            Ok(Some(cached.info))
+                        } else {
+                            Ok(None)
+                        };
                     }
                 }
             }
@@ -365,7 +404,7 @@ pub fn check_update_cached(force: bool) -> Result<Option<UpdateInfo>, String> {
         info: info.clone(),
     };
     if let Ok(serialized) = serde_json::to_string(&cache_entry) {
-        fs::write(&path, serialized).ok();
+        let _ = write_cache_atomic(&path, &serialized);
     }
 
     if info.is_newer_than_current() {
@@ -385,8 +424,40 @@ pub fn manual_check() -> Result<Option<UpdateInfo>, String> {
 /// Watches the feed for as long as the receiver lives.
 ///
 /// Checked immediately on startup (serving from cache if available on frame 0,
-/// followed by an immediate live network verification) and then every `CHECK_INTERVAL`.
+/// followed by an immediate live network verification) and then every
+/// `CHECK_INTERVAL`, or faster with jittered `ERROR_BACKOFF` after failures.
+/// For immediate cooperative shutdown, use `spawn_watch_stoppable`.
 pub fn spawn_watch(tx: std::sync::mpsc::Sender<UpdateInfo>, wake: Box<dyn Fn() + Send>) {
+    spawn_watch_inner(tx, None, wake);
+}
+
+#[allow(dead_code)]
+pub fn spawn_watch_stoppable(
+    tx: std::sync::mpsc::Sender<UpdateInfo>,
+    stop_rx: std::sync::mpsc::Receiver<()>,
+    wake: Box<dyn Fn() + Send>,
+) {
+    spawn_watch_inner(tx, Some(stop_rx), wake);
+}
+
+fn wait_for_next_check(stop_rx: Option<&std::sync::mpsc::Receiver<()>>, delay: Duration) -> bool {
+    match stop_rx {
+        Some(rx) => match rx.recv_timeout(delay) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => true,
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => false,
+        },
+        None => {
+            std::thread::sleep(delay);
+            true
+        }
+    }
+}
+
+fn spawn_watch_inner(
+    tx: std::sync::mpsc::Sender<UpdateInfo>,
+    stop_rx: Option<std::sync::mpsc::Receiver<()>>,
+    wake: Box<dyn Fn() + Send>,
+) {
     if update_url().is_none() {
         return;
     }
@@ -401,6 +472,8 @@ pub fn spawn_watch(tx: std::sync::mpsc::Sender<UpdateInfo>, wake: Box<dyn Fn() +
                 wake();
             }
 
+            let mut consecutive_errors: u32 = 0;
+
             // 2. Immediate live network check on startup to discover newly published versions
             match check_update_cached(true) {
                 Ok(Some(info)) => {
@@ -411,23 +484,41 @@ pub fn spawn_watch(tx: std::sync::mpsc::Sender<UpdateInfo>, wake: Box<dyn Fn() +
                 }
                 Ok(None) => {}
                 Err(_e) => {
+                    consecutive_errors = 1;
                     #[cfg(debug_assertions)]
                     eprintln!("startup update check failed: {}", _e);
                 }
             }
 
-            // 3. Periodic background check
+            // 3. Periodic background check with jittered exponential backoff on errors
             loop {
-                std::thread::sleep(CHECK_INTERVAL);
+                let wait = if consecutive_errors == 0 {
+                    CHECK_INTERVAL
+                } else {
+                    let seed = (std::process::id() as u64)
+                        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|d| d.as_nanos() as u64)
+                            .unwrap_or(0);
+                    backoff_delay(consecutive_errors, seed)
+                };
+                if !wait_for_next_check(stop_rx.as_ref(), wait) {
+                    return;
+                }
                 match check_update_cached(true) {
                     Ok(Some(info)) => {
+                        consecutive_errors = 0;
                         if tx.send(info).is_err() {
                             return;
                         }
                         wake();
                     }
-                    Ok(None) => {}
+                    Ok(None) => {
+                        consecutive_errors = 0;
+                    }
                     Err(_e) => {
+                        consecutive_errors = consecutive_errors.saturating_add(1);
                         #[cfg(debug_assertions)]
                         eprintln!("periodic update check failed: {}", _e);
                     }
@@ -435,6 +526,50 @@ pub fn spawn_watch(tx: std::sync::mpsc::Sender<UpdateInfo>, wake: Box<dyn Fn() +
             }
         })
         .ok();
+}
+
+/// Throttles download progress callbacks so high-speed streams do not spam the
+/// UI thread with a repaint on every TCP read.
+struct ProgressGate {
+    last_bytes: usize,
+    last_percent: Option<u8>,
+    last_emit: Option<std::time::Instant>,
+}
+
+impl ProgressGate {
+    fn new() -> Self {
+        Self {
+            last_bytes: 0,
+            last_percent: None,
+            last_emit: None,
+        }
+    }
+
+    fn should_emit(
+        &mut self,
+        downloaded: usize,
+        total: Option<usize>,
+        now: std::time::Instant,
+    ) -> bool {
+        let percent = total.filter(|&t| t > 0).map(|t| {
+            ((downloaded as f64 / t as f64) * 100.0).min(100.0) as u8
+        });
+        let finished = total.is_some_and(|t| t > 0 && downloaded >= t);
+        let first = self.last_emit.is_none();
+        let pct_changed = percent.is_some() && percent != self.last_percent;
+        let enough_bytes = downloaded.saturating_sub(self.last_bytes) >= PROGRESS_MIN_BYTES;
+        let enough_time = self
+            .last_emit
+            .is_some_and(|at| now.saturating_duration_since(at) >= PROGRESS_MIN_INTERVAL);
+        if first || finished || pct_changed || enough_bytes || enough_time {
+            self.last_bytes = downloaded;
+            self.last_percent = percent;
+            self.last_emit = Some(now);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 /// Progress state during auto-update.
@@ -1116,7 +1251,15 @@ pub fn perform_auto_update(
     let tx_clone = progress_tx.clone();
     let wake_cb = wake.clone();
 
+    let progress_gate = std::sync::Mutex::new(ProgressGate::new());
     let on_progress = move |downloaded: usize, total: Option<usize>| {
+        let should_send = progress_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .should_emit(downloaded, total, std::time::Instant::now());
+        if !should_send {
+            return;
+        }
         let (percent, text) = match total {
             Some(tot) if tot > 0 => {
                 let p = ((downloaded as f64 / tot as f64) * 100.0).min(100.0) as u8;

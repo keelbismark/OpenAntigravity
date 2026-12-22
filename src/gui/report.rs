@@ -55,14 +55,33 @@ pub fn build(status: Option<&Status>, view: &View) -> String {
         Some(r) => {
             let _ = writeln!(
                 out,
-                "Последняя ошибка 400: {} (строк за 10 мин: {})",
+                "Последняя региональная ошибка 400: {} (строк за 10 мин: {})",
                 super::status::ago_text(r.ago),
                 view.seen.map_or(0, |s| s.count)
             );
         }
         None => {
-            let _ = writeln!(out, "Ошибок 400 за 12 ч в логах нет.");
+            let _ = writeln!(out, "Региональных ошибок 400 за 12 ч в логах нет.");
         }
+    }
+    if let Some(err) = &view.client_error {
+        let label = match &err.kind {
+            crate::ls_log::NonRegionErrorKind::MessageTooLarge { bytes, limit_mb } => {
+                format!("превышен лимит размера запроса ({bytes} байт при лимите {limit_mb} МБ)")
+            }
+            crate::ls_log::NonRegionErrorKind::NoEligiblePlan => {
+                "нет доступных планов для личной сессии".to_string()
+            }
+            crate::ls_log::NonRegionErrorKind::NoPaidTier => {
+                "в ответе loadCodeAssist нет платного тарифа".to_string()
+            }
+        };
+        let _ = writeln!(
+            out,
+            "Последняя не-региональная ошибка: {label}, {} (событий за 10 мин: {})",
+            super::status::ago_text(err.ago),
+            err.count
+        );
     }
     // When, and on which host - never the link: it carries a one-time token,
     // and the report is made to be sent to someone else.

@@ -519,6 +519,8 @@ pub struct View {
     pub refused_long: Option<crate::ls_log::Sighting>,
     /// Google asking the account to verify itself, with the page to do it on.
     pub verify: Option<crate::ls_log::Verification>,
+    /// The newest non-regional client/account error inside `RECENT`.
+    pub client_error: Option<crate::ls_log::NonRegionError>,
     /// The relay's record, or `None` when there is none or it has gone stale.
     pub relay: Option<Report>,
     /// Whether this window reaches the internet, asked only while the relay is
@@ -605,6 +607,7 @@ fn watch(tx: Sender<Signal>, wake: Box<dyn Fn() + Send>) {
     let mut answered: Option<(crate::ls_log::Sighting, Instant)> = None;
     let mut refused_long: Option<(crate::ls_log::Sighting, Instant)> = None;
     let mut verify: Option<(crate::ls_log::Verification, Instant)> = None;
+    let mut client_error: Option<(crate::ls_log::NonRegionError, Instant)> = None;
     // The first tick scans whatever is already there: a user who hits the gate
     // and *then* opens this window is the case this whole path exists for.
     let mut scan = true;
@@ -647,6 +650,7 @@ fn watch(tx: Sender<Signal>, wake: Box<dyn Fn() + Send>) {
             answered = h.answered.map(|s| (s, at)).or(answered);
             refused_long = h.refused.map(|s| (s, at)).or(refused_long);
             verify = h.verify.map(|v| (v, at)).or(verify);
+            client_error = h.client_error.map(|e| (e, at)).or(client_error);
         }
 
         let view = View {
@@ -671,6 +675,14 @@ fn watch(tx: Sender<Signal>, wake: Box<dyn Fn() + Send>) {
                 (ago <= ANSWER_RECENT).then(|| crate::ls_log::Verification {
                     ago,
                     url: v.url.clone(),
+                })
+            }),
+            client_error: client_error.as_ref().and_then(|(e, at)| {
+                let ago = e.ago + at.elapsed();
+                (ago <= RECENT).then(|| crate::ls_log::NonRegionError {
+                    ago,
+                    count: e.count,
+                    kind: e.kind.clone(),
                 })
             }),
             relay: read().filter(|r| !r.is_stale()),
@@ -743,10 +755,15 @@ fn worth_sending(fresh: &View, shown: &View) -> bool {
         (Some(a), Some(b)) => a.url != b.url || a.ago < b.ago,
         (a, b) => a.is_some() != b.is_some(),
     };
+    let client_error_changed = match (&fresh.client_error, &shown.client_error) {
+        (Some(a), Some(b)) => a.kind != b.kind || a.count != b.count || a.ago < b.ago,
+        (a, b) => a.is_some() != b.is_some(),
+    };
     newer(fresh.seen, shown.seen)
         || newer(fresh.answered, shown.answered)
         || newer(fresh.refused_long, shown.refused_long)
         || verify_changed
+        || client_error_changed
 }
 
 #[cfg(test)]
@@ -808,6 +825,7 @@ mod tests {
             answered: None,
             refused_long: None,
             verify: None,
+            client_error: None,
             relay: None,
             net_ok: None,
         };
@@ -901,6 +919,7 @@ mod tests {
             answered: None,
             refused_long: None,
             verify: None,
+            client_error: None,
             relay: Some(base),
             net_ok: None,
         };

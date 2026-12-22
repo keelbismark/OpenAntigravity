@@ -425,14 +425,35 @@ fn connect_bounded(host: &str, port: u16, budget: Duration) -> Result<TcpStream,
     connect_addrs(addrs, budget, 0)
 }
 
-/// Walks `addrs` inside `budget`, a slice each, leaving through `pin` when it is
-/// not 0.
+/// Maximum concurrent TCP attempts in Happy-Eyeballs address racing.
+const MAX_CONCURRENT_DIALS: usize = 3;
+const DEFAULT_HEDGE_DELAY: Duration = Duration::from_millis(300);
+const MIN_HEDGE_DELAY: Duration = Duration::from_millis(150);
+const MAX_HEDGE_DELAY: Duration = Duration::from_millis(500);
+
+/// Adaptive hedge delay derived from the measured direct route latency when
+/// available, clamped to `[MIN_HEDGE_DELAY, MAX_HEDGE_DELAY]`.
+fn direct_hedge_delay() -> Duration {
+    match routes::latency(routes::Kind::Direct) {
+        Some(ewma) => {
+            let scaled = ewma.saturating_mul(3) / 2;
+            scaled.clamp(MIN_HEDGE_DELAY, MAX_HEDGE_DELAY)
+        }
+        None => DEFAULT_HEDGE_DELAY,
+    }
+}
+
+/// Walks `addrs` inside `budget` using bounded Happy-Eyeballs racing (RFC 8305
+/// style), leaving through `pin` when it is not 0. A single address dials
+/// directly with zero extra threads; multiple addresses launch the first
+/// immediately and stagger up to `MAX_CONCURRENT_DIALS` backups after
+/// `hedge_delay` (or immediately on an earlier failure). Losing sockets are
+/// dropped on exit.
 fn connect_addrs(
     mut addrs: Vec<std::net::SocketAddr>,
     budget: Duration,
     pin: u32,
 ) -> Result<TcpStream, String> {
-    let deadline = Instant::now() + budget;
     if addrs.is_empty() {
         return Err("имя не разрешается".to_string());
     }
@@ -441,21 +462,83 @@ fn connect_addrs(
     // machine with global IPv6 the resolver may list it first. Connecting there
     // would reach the gate from the blocked region with the DNS layer "working".
     addrs.sort_by_key(|a| a.is_ipv6());
-    // A slice per address, at least a second each, so three addresses get a
-    // real attempt inside a four-second budget.
-    let slice = (budget / addrs.len().max(1) as u32).max(Duration::from_secs(1));
+    connect_addrs_raced(addrs, budget, pin, direct_hedge_delay())
+}
+
+fn connect_addrs_raced(
+    addrs: Vec<std::net::SocketAddr>,
+    budget: Duration,
+    pin: u32,
+    hedge_delay: Duration,
+) -> Result<TcpStream, String> {
+    if addrs.len() == 1 {
+        return crate::net::connect(addrs[0], budget, pin)
+            .map_err(|e| format!("не подключиться: {e}"));
+    }
+
+    let deadline = Instant::now() + budget;
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel::<Result<TcpStream, String>>();
+    let mut next_idx = 0usize;
+    let mut in_flight = 0usize;
     let mut last = "время вышло".to_string();
-    for addr in addrs {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+
+    let spawn_one = |addr: std::net::SocketAddr,
+                     left: Duration,
+                     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+                     tx: std::sync::mpsc::Sender<Result<TcpStream, String>>| {
+        std::thread::spawn(move || {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            let res = crate::net::connect(addr, left, pin).map_err(|e| e.to_string());
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                // Winner already picked; drop losing socket immediately.
+                drop(res);
+                return;
+            }
+            let _ = tx.send(res);
+        });
+    };
+
+    while next_idx < addrs.len() || in_flight > 0 {
+        let now = Instant::now();
+        if now >= deadline {
             break;
         }
-        match crate::net::connect(addr, slice.min(left), pin) {
-            Ok(sock) => return Ok(sock),
-            Err(e) => last = e.to_string(),
+        let left = deadline.saturating_duration_since(now);
+        if next_idx < addrs.len() && in_flight < MAX_CONCURRENT_DIALS {
+            let addr = addrs[next_idx];
+            next_idx += 1;
+            in_flight += 1;
+            spawn_one(addr, left, std::sync::Arc::clone(&cancel), tx.clone());
+        }
+
+        let wait = if next_idx < addrs.len() && in_flight < MAX_CONCURRENT_DIALS {
+            hedge_delay.min(left)
+        } else {
+            left
+        };
+        match rx.recv_timeout(wait) {
+            Ok(Ok(sock)) => {
+                cancel.store(true, std::sync::atomic::Ordering::Release);
+                return Ok(sock);
+            }
+            Ok(Err(err)) => {
+                in_flight = in_flight.saturating_sub(1);
+                last = err;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if next_idx >= addrs.len() && Instant::now() >= deadline {
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    Err(format!("не подключиться: {}", last))
+
+    cancel.store(true, std::sync::atomic::Ordering::Release);
+    Err(format!("не подключиться: {last}"))
 }
 
 /// The user's own VPN as a route: genuine Google, through whatever the routing

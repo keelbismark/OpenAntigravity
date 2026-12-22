@@ -440,3 +440,45 @@
         let refusal_line = "E0912 15:16:02.123 User location is not supported for the API use";
         assert_eq!(count_refusals(refusal_line.as_bytes()), 1);
     }
+
+    #[test]
+    fn history_at_separates_message_too_large_and_plan_errors_deterministically() {
+        let now = crate::utils::LocalClock {
+            month: 12,
+            day: 22,
+            second_of_day: 12 * 3600 + 30,
+        };
+        let log = "\
+E1222 12:00:00.000000 1 x.go:1] FAILED_PRECONDITION (code 400): {\n\
+  \"message\": \"Message size (37529697 bytes) exceeds 31.457 MB limit\"\n\
+}\n\
+I1222 12:00:10.000000 1 unified.go:9] Plans of the unified session: 0 listed; personal lookup done (err=<nil>, refusal=\"\", shown=false), business lookup skipped (err=<nil>, shown=false); Workspace: false\n\
+I1222 12:00:15.000000 1 unified.go:9] Plans of the unified session: 0 listed; personal lookup done (err=<nil>, refusal=\"\", shown=false), business lookup done (err=timeout, shown=true); Workspace: true\n\
+I1222 12:00:20.000000 1 auth.go:3] loadCodeAssist response has no paid tier\n";
+
+        let h = parse_history_text(log, now, Duration::from_secs(600), Duration::from_secs(3600));
+        assert!(h.refused.is_none(), "non-regional errors must not count as region 400");
+        assert!(h.refused_recent.is_none());
+        let err = h.client_error.expect("client_error detected");
+        assert_eq!(err.ago, Duration::from_secs(10));
+        assert_eq!(err.kind, NonRegionErrorKind::NoPaidTier);
+        // MessageTooLarge + personal NoEligiblePlan + NoPaidTier = 3; Workspace: true without clean business lookup skipped.
+        assert_eq!(err.count, 3);
+
+        let only_size = "E1222 12:00:00.000000 1 x.go:1] FAILED_PRECONDITION: {\n  \"message\": \"Message size (40000000 bytes) exceeds 31.457 MB limit\"\n}\n";
+        let hs = parse_history_text(only_size, now, Duration::from_secs(600), Duration::from_secs(3600));
+        assert_eq!(
+            hs.client_error,
+            Some(NonRegionError {
+                ago: Duration::from_secs(30),
+                count: 1,
+                kind: NonRegionErrorKind::MessageTooLarge {
+                    bytes: 40_000_000,
+                    limit_mb: "31.457".into(),
+                },
+            })
+        );
+        // Boundary: recent=29s excludes ago=30s; recent=30s includes it.
+        let hb = parse_history_text(only_size, now, Duration::from_secs(29), Duration::from_secs(3600));
+        assert!(hb.client_error.is_none());
+    }

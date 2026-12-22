@@ -276,3 +276,63 @@ use std::fs;
             assert!(info.expected_sha256().is_some());
         }
     }
+
+    #[test]
+    fn backoff_delay_grows_and_caps_with_bounded_jitter() {
+        assert_eq!(backoff_delay(1, 0), Duration::from_secs(30));
+        assert_eq!(backoff_delay(2, 0), Duration::from_secs(120));
+        assert_eq!(backoff_delay(3, 0), Duration::from_secs(300));
+        assert_eq!(backoff_delay(4, 0), Duration::from_secs(900));
+        assert_eq!(backoff_delay(99, 0), Duration::from_secs(900));
+
+        let with_jitter = backoff_delay(1, 10_500);
+        assert!(with_jitter >= Duration::from_secs(30));
+        assert!(with_jitter < Duration::from_secs(36));
+    }
+
+    #[test]
+    fn write_cache_atomic_replaces_without_temp_leak() {
+        let dir = std::env::temp_dir().join(format!("oag_update_cache_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("feed.json");
+        write_cache_atomic(&path, r#"{"a":1}"#).expect("first write");
+        write_cache_atomic(&path, r#"{"a":2}"#).expect("second write");
+        assert_eq!(fs::read_to_string(&path).expect("read"), r#"{"a":2}"#);
+        let temps: Vec<_> = fs::read_dir(&dir)
+            .expect("readdir")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(temps.is_empty(), "temp leaked: {temps:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_gate_throttles_tiny_reads_but_emits_start_percent_and_finish() {
+        let t0 = std::time::Instant::now();
+        let mut gate = ProgressGate::new();
+        assert!(gate.should_emit(100, Some(100_000), t0));
+        assert!(!gate.should_emit(200, Some(100_000), t0 + Duration::from_millis(10)));
+        assert!(gate.should_emit(1_200, Some(100_000), t0 + Duration::from_millis(15))); // >=1%
+        assert!(gate.should_emit(
+            1_200 + PROGRESS_MIN_BYTES,
+            Some(100_000_000),
+            t0 + Duration::from_millis(20)
+        ));
+        assert!(gate.should_emit(
+            1_300 + PROGRESS_MIN_BYTES,
+            Some(100_000_000),
+            t0 + Duration::from_millis(20) + PROGRESS_MIN_INTERVAL
+        ));
+        assert!(gate.should_emit(100_000, Some(100_000), t0 + Duration::from_millis(25)));
+    }
+
+    #[test]
+    fn wait_for_next_check_stops_immediately_on_signal() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        tx.send(()).expect("signal");
+        assert!(!wait_for_next_check(Some(&rx), Duration::from_secs(60)));
+        drop(tx);
+        assert!(!wait_for_next_check(Some(&rx), Duration::from_secs(60)));
+    }

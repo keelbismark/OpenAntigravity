@@ -53,6 +53,34 @@ pub fn clean_input_path(input: &str) -> String {
     s.to_string()
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
+pub(crate) const LINUX_LAUNCHER_NAMES: &[&str] = &[
+    "Antigravity IDE",
+    "antigravity-ide",
+    "Antigravity",
+    "antigravity",
+    "antigravity-app",
+    "antigravity-x64",
+];
+
+#[cfg(any(not(target_os = "windows"), test))]
+pub(crate) const LINUX_INSTALL_DIR_NAMES: &[&str] = &[
+    "Antigravity",
+    "Antigravity IDE",
+    "Antigravity-x64",
+    "antigravity",
+    "antigravity-ide",
+    "antigravity-app",
+    "antigravity-x64",
+];
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn has_linux_launcher(path: &Path) -> bool {
+    LINUX_LAUNCHER_NAMES
+        .iter()
+        .any(|name| path.join(name).is_file())
+}
+
 fn is_install_root(path: &Path) -> bool {
     if !path.exists() || !path.is_dir() {
         return false;
@@ -89,10 +117,7 @@ fn is_install_root(path: &Path) -> bool {
     }
     // Linux/macOS launcher names (no extension).
     #[cfg(not(target_os = "windows"))]
-    if path.join("antigravity").is_file()
-        || path.join("Antigravity").is_file()
-        || path.join("antigravity-ide").is_file()
-    {
+    if has_linux_launcher(path) {
         return true;
     }
     if path.join("out").join("main.js").exists() || path.join("dist").join("main.js").exists() {
@@ -138,6 +163,7 @@ pub fn resolve_install_root(raw: &Path) -> Option<PathBuf> {
         "antigravity-x64",
         "antigravity",
         "antigravity-ide",
+        "antigravity-app",
         "agy",
         "Programs\\Antigravity IDE",
         "Programs\\Antigravity",
@@ -216,14 +242,7 @@ fn standard_install_candidates() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     // System-wide install roots, all common capitalisations and packagings.
     for base in ["/opt", "/usr/share", "/usr/lib", "/usr/local/share"] {
-        for name in [
-            "Antigravity",
-            "Antigravity IDE",
-            "Antigravity-x64",
-            "antigravity",
-            "antigravity-ide",
-            "antigravity-x64",
-        ] {
+        for name in LINUX_INSTALL_DIR_NAMES {
             v.push(PathBuf::from(base).join(name));
         }
     }
@@ -231,28 +250,28 @@ fn standard_install_candidates() -> Vec<PathBuf> {
     if !home.is_empty() {
         let h = PathBuf::from(&home);
         for folder in ["Downloads", "Desktop", "Applications", "Programs", "Apps", "Software"] {
-            for name in [
-                "Antigravity",
-                "Antigravity IDE",
-                "Antigravity-x64",
-                "antigravity",
-                "antigravity-ide",
-                "antigravity-x64",
-            ] {
+            for name in LINUX_INSTALL_DIR_NAMES {
                 v.push(h.join(folder).join(name));
             }
         }
-        v.push(h.join(".local/share/Antigravity"));
-        v.push(h.join(".local/share/Antigravity IDE"));
-        v.push(h.join(".local/share/antigravity"));
-        v.push(h.join(".local/share/antigravity-ide"));
+        for name in [
+            "Antigravity",
+            "Antigravity IDE",
+            "antigravity",
+            "antigravity-ide",
+            "antigravity-app",
+        ] {
+            v.push(h.join(".local/share").join(name));
+        }
         v.push(h.join(".local/opt/Antigravity"));
         v.push(h.join(".local/opt/antigravity"));
+        v.push(h.join(".local/opt/antigravity-app"));
         v.push(h.join(".local/Applications/Antigravity"));
         v.push(h.join("Antigravity"));
         v.push(h.join("Antigravity IDE"));
         v.push(h.join("Antigravity-x64"));
         v.push(h.join("antigravity"));
+        v.push(h.join("antigravity-app"));
         // CLI locations
         v.push(h.join(".local/bin"));
         v.push(h.join(".agy/bin"));
@@ -992,6 +1011,18 @@ mod tests {
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("agy"), b"binary").unwrap();
         assert!(is_install_root(&base));
+        fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn linux_launcher_names_include_antigravity_app() {
+        let base = env::temp_dir().join(format!("oag_linux_app_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("temp dir");
+        assert!(!has_linux_launcher(&base));
+        fs::write(base.join("antigravity-app"), b"elf").expect("write launcher");
+        assert!(has_linux_launcher(&base));
+        assert!(LINUX_INSTALL_DIR_NAMES.contains(&"antigravity-app"));
         fs::remove_dir_all(&base).ok();
     }
 }

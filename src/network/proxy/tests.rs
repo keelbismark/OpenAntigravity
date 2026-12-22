@@ -358,3 +358,27 @@
         }
         assert!(b.addr.ends_with(&format!(":{held}")));
     }
+
+    #[test]
+    fn connect_addrs_raced_fails_over_to_live_listener_and_rejects_empty() {
+        assert!(connect_addrs(Vec::new(), Duration::from_secs(1), 0).is_err());
+
+        let dead_port = {
+            let l = TcpListener::bind("127.0.0.1:0").expect("reserve port");
+            l.local_addr().expect("addr").port()
+        };
+        let live = TcpListener::bind("127.0.0.1:0").expect("live listener");
+        let live_addr = live.local_addr().expect("live addr");
+        let addrs = vec![
+            std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, dead_port)),
+            live_addr,
+        ];
+        let sock = connect_addrs_raced(
+            addrs,
+            Duration::from_secs(3),
+            0,
+            Duration::from_millis(150),
+        )
+        .expect("connected to live listener");
+        assert_eq!(sock.peer_addr().expect("peer"), live_addr);
+    }
