@@ -1,6 +1,6 @@
 # Roadmap
 
-> Статус: **v1.7.3** (+ изменения следующего релиза: управление из трея, `latency_chart`, валидация и редактирование профилей, горячие клавиши, диагностика `excludedportrange`, детали отказов `400`, стресс-тест двери watchdog и декомпозиция крупных модулей) —
+> Статус: **v1.9.0** — нативный Win32 `egress` без PowerShell, split-tunnel `/1`, защита кодировок `hosts`, раздельные ошибки `ls_log`, Happy-Eyeballs `race_dial`, `antigravity-app` на Linux, `TaskCache`, SIMD `memmem`, backoff апдейтера.
 > все пункты предыдущих этапов закрыты или сведены к наблюдаемым остаткам.
 > Правило файла — **Evidence Before Assertions**: каждый пункт от измеренного
 > симптома. История — [docs/POSTMORTEM.md](docs/POSTMORTEM.md), заметки релизов —
@@ -10,6 +10,7 @@
 
 | Пункт | Что сделано | Проверка |
 |---|---|---|
+| Нативный Win32 `egress`, `hosts` UTF-16/CP1251, `race_dial`, `ls_log`, `TaskCache` (v1.9.0) | Плоские таблицы `iphlpapi` без PowerShell + Hyper-V/Bridge + split-tunnel `/1` + `best_if` кэша; fail-closed `hosts` с сохранением BOM/кодировки/LF-CRLF; `antigravity-app` Linux; `memmem::Finder`; `MAX_REQUESTS = 2000`; `ERROR_BACKOFF` и атомарный кэш апдейтера; `TaskCache\Tree` с fallback; `NonRegionErrorKind` и `history_at`; `connect_addrs_raced` | `cargo test`, `qed check`, живой тест Win32 |
 | Поиск и фильтр журнала (v1.7.0) | Поиск без учёта регистра (включая кириллицу), фильтр ошибок/предупреждений, копирование только видимых строк, отключаемая автопрокрутка | `src/gui/log_view.rs` |
 | Компактный GUI и контраст (v1.7.1) | Возврат к компактному окну `520 × 720`, ограничение ширины вкладок, тест контраста `>= 4.5:1` и тест переполнения на `480/520 px` | `src/gui/theme.rs`, `src/gui/widgets.rs` |
 | Независимый от сети тест прогрева (v1.7.1) | `dead_addrs_with_probe` в `resolvers/verdict.rs`, чтобы VPN/прокси не ломали проверку политики кэша | `the_warm_path_re_probes_instead_of_trusting_what_it_knows` |
