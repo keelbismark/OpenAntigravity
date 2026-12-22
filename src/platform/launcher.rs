@@ -84,17 +84,19 @@ pub fn find_executable(install: &Path) -> Option<PathBuf> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        let candidates = [
-            install.join("Antigravity IDE"),
-            install.join("antigravity-ide"),
-            install.join("Antigravity"),
-            install.join("antigravity"),
-            install.join("antigravity-x64"),
+        for name in crate::LINUX_LAUNCHER_NAMES {
+            let cand = install.join(name);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+        let extra = [
             install.join("agy"),
             install.join("bin").join("antigravity"),
+            install.join("bin").join("antigravity-app"),
             install.join("bin").join("agy"),
         ];
-        for cand in candidates {
+        for cand in extra {
             if cand.is_file() {
                 return Some(cand);
             }

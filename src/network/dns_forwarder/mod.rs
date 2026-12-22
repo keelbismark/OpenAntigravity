@@ -206,8 +206,17 @@ const EGRESS_RETRY: Duration = Duration::from_secs(30);
 const VPN_CHECK_EVERY: Duration = Duration::from_secs(4 * 60);
 const LOG_LIMIT_BYTES: u64 = 64 * 1024;
 
-/// Interface index, when it was learned, and how long that answer is good for.
-static EGRESS_CACHE: Mutex<Option<(u32, Instant, Duration)>> = Mutex::new(None);
+#[derive(Clone, Copy)]
+struct CachedEgress {
+    egress: Option<egress::Egress>,
+    best_if: Option<u32>,
+    at: Instant,
+    good_for: Duration,
+}
+
+/// Last detected egress, the OS default-route interface at that moment, when it
+/// was learned, and how long that answer is good for.
+static EGRESS_CACHE: Mutex<Option<CachedEgress>> = Mutex::new(None);
 
 /// Журнал и всё состояние. В портативном режиме — `data\` рядом с exe (флешка);
 /// в обычном — под профилем пользователя, а не рядом с exe: релей работает
@@ -388,26 +397,55 @@ fn invalidate_interface() {
     }
 }
 
-fn isp_interface() -> u32 {
+fn egress_cache_hit(
+    entry: &CachedEgress,
+    now: Instant,
+    current_best: Option<u32>,
+) -> bool {
+    if now.saturating_duration_since(entry.at) >= entry.good_for {
+        return false;
+    }
+    if entry.best_if.is_some() && current_best != entry.best_if {
+        return false;
+    }
+    true
+}
+
+pub(crate) fn cached_egress() -> Option<egress::Egress> {
+    let current_best = if cfg!(test) {
+        None
+    } else {
+        net::best_interface(ROUTE_PROBE_DEST)
+    };
     if let Ok(cache) = EGRESS_CACHE.lock() {
-        if let Some((idx, at, good_for)) = *cache {
-            if at.elapsed() < good_for {
-                return idx;
+        if let Some(entry) = *cache {
+            if egress_cache_hit(&entry, Instant::now(), current_best) {
+                return entry.egress;
             }
         }
     }
-    // 0 means "use the routing table" - the right degradation when there is no
-    // physical egress to name, but a poor thing to remember for long: at logon
-    // the network is often simply not up yet, and caching the miss would leave
-    // half an hour of unsubstituted answers.
-    let (idx, good_for) = match egress::detect() {
-        Some(eg) => (eg.if_index, EGRESS_TTL),
-        None => (0, EGRESS_RETRY),
+    // `None` means "use the routing table" - short TTL because at logon the
+    // network is often simply not up yet, and caching the miss would leave half
+    // an hour of unsubstituted answers.
+    let eg = egress::detect();
+    let good_for = if eg.is_some() {
+        EGRESS_TTL
+    } else {
+        EGRESS_RETRY
     };
     if let Ok(mut cache) = EGRESS_CACHE.lock() {
-        *cache = Some((idx, Instant::now(), good_for));
+        *cache = Some(CachedEgress {
+            egress: eg,
+            best_if: current_best,
+            at: Instant::now(),
+            good_for,
+        });
     }
-    idx
+    eg
+}
+
+fn isp_interface() -> u32 {
+    cached_egress().map_or(0, |e| e.if_index)
 }
 
 /// Relays one query and reports which provider answered and whether that answer

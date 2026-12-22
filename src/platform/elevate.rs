@@ -152,7 +152,7 @@ pub fn patch_as_root(inst: &Path) -> Result<Elevated, String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn write_hosts_as_root(updated: &str) -> Result<(), String> {
+pub fn write_hosts_as_root(updated: &[u8]) -> Result<(), String> {
     use std::process::Command;
     let exe = crate::utils::app_executable()?;
     let tmp_path = std::env::temp_dir().join(format!(".oag_hosts_{}.tmp", std::process::id()));
@@ -224,7 +224,7 @@ pub fn patch_as_root(_inst: &Path) -> Result<Elevated, String> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn write_hosts_as_root(_updated: &str) -> Result<(), String> {
+pub fn write_hosts_as_root(_updated: &[u8]) -> Result<(), String> {
     Err("не нужно на Windows".to_string())
 }
 
@@ -239,12 +239,12 @@ pub fn run_write_hosts_helper(arg: Option<String>) -> ! {
         std::process::exit(2);
     };
     let path = std::path::PathBuf::from(path_str);
-    let Ok(content) = std::fs::read_to_string(&path) else {
+    let Ok(content) = std::fs::read(&path) else {
         eprintln!("ERR\tне удалось прочитать временный файл");
         std::process::exit(1);
     };
     let target = crate::hosts_pin::hosts_path();
-    if let Err(e) = std::fs::write(&target, content) {
+    if let Err(e) = crate::hosts_pin::write_hosts_bytes(&target, &content) {
         eprintln!("ERR\tне удалось записать hosts: {e}");
         std::process::exit(1);
     }

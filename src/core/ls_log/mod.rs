@@ -43,6 +43,11 @@ use std::time::Duration;
 /// and never on the whole `FAILED_PRECONDITION` line: that status wraps other
 /// preconditions too, and only this one is about where the request came from.
 const REGION_400: &str = "user location is not supported";
+const UNIFIED_NO_PLANS: &[u8] = b"plans of the unified session: 0 listed;";
+const PERSONAL_LOOKUP_CLEAN: &[u8] = b"(err=<nil>, refusal=\"\", shown=false)";
+const BUSINESS_LOOKUP_CLEAN: &[u8] = b"(err=<nil>, shown=false)";
+const WORKSPACE_TRUE: &[u8] = b"workspace: true";
+const NO_PAID_TIER: &[u8] = b"loadcodeassist response has no paid tier";
 
 /// A model answer, as the language server logs it: the generation call and the
 /// id of the response it got back, on one line. Both halves: `loadCodeAssist`
@@ -442,6 +447,54 @@ pub fn newest_answer(paths: &[PathBuf], within: Duration) -> Option<Sighting> {
     newest_matching(paths, within, |line| is_answer(line.as_bytes()) as usize)
 }
 
+/// Non-regional request/account errors parsed cleanly apart from `refused`
+/// (region 400) so the UI and report never misblame the bypass for a payload
+/// limit or missing plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NonRegionErrorKind {
+    MessageTooLarge { bytes: u64, limit_mb: String },
+    NoEligiblePlan,
+    NoPaidTier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NonRegionError {
+    pub ago: Duration,
+    pub count: usize,
+    pub kind: NonRegionErrorKind,
+}
+
+fn message_size_error(line: &[u8]) -> Option<NonRegionErrorKind> {
+    static SIZE: std::sync::OnceLock<regex::bytes::Regex> = std::sync::OnceLock::new();
+    let re = SIZE.get_or_init(|| {
+        regex::bytes::Regex::new(
+            r"(?i-u)\bmessage size \(([0-9]+) bytes\) exceeds ([0-9]{1,10}(?:\.[0-9]{1,6})?)\s*MB limit\b",
+        )
+        .expect("valid message size pattern")
+    });
+    let captures = re.captures(line)?;
+    Some(NonRegionErrorKind::MessageTooLarge {
+        bytes: std::str::from_utf8(&captures[1]).ok()?.parse().ok()?,
+        limit_mb: std::str::from_utf8(&captures[2]).ok()?.to_owned(),
+    })
+}
+
+fn classify_non_region_error(line: &[u8]) -> Option<NonRegionErrorKind> {
+    if let Some(size) = message_size_error(line) {
+        return Some(size);
+    }
+    if contains_ci(line, NO_PAID_TIER) {
+        return Some(NonRegionErrorKind::NoPaidTier);
+    }
+    if contains_ci(line, UNIFIED_NO_PLANS)
+        && contains_ci(line, PERSONAL_LOOKUP_CLEAN)
+        && !(contains_ci(line, WORKSPACE_TRUE) && !contains_ci(line, BUSINESS_LOOKUP_CLEAN))
+    {
+        return Some(NonRegionErrorKind::NoEligiblePlan);
+    }
+    None
+}
+
 /// Everything the window asks of the logs, in one read of each tail.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct History {
@@ -453,15 +506,19 @@ pub struct History {
     pub answered: Option<Sighting>,
     /// The newest account-verification demand inside `horizon`.
     pub verify: Option<Verification>,
+    /// The newest non-regional client/account error inside `recent`.
+    pub client_error: Option<NonRegionError>,
 }
 
-/// `newest_refusal` and `newest_answer` over two windows, from a single pass:
-/// the window asked three questions of the same tail every time the log grew,
-/// and a busy Desktop log grows every second.
-pub fn history(paths: &[PathBuf], recent: Duration, horizon: Duration) -> History {
-    let Some(now) = crate::utils::local_clock() else {
-        return History::default();
-    };
+/// Single linear pass over one log tail using `last_stamp` so multiline
+/// pretty-printed JSON errors inherit the opening entry's stamp without any
+/// pointer arithmetic or backward re-scans.
+pub(crate) fn parse_history_text(
+    text: &str,
+    now: crate::utils::LocalClock,
+    recent: Duration,
+    horizon: Duration,
+) -> History {
     let mut out = History::default();
     let bump = |slot: &mut Option<Sighting>, ago: Duration, hits: usize| {
         *slot = Some(match *slot {
@@ -472,40 +529,131 @@ pub fn history(paths: &[PathBuf], recent: Duration, horizon: Duration) -> Histor
             None => Sighting { ago, count: hits },
         });
     };
+    let mut last_stamp: Option<(u16, u16, u32)> = None;
+    for line in text.lines() {
+        let line_stamp = parse_stamp(line);
+        if let Some(st) = line_stamp {
+            last_stamp = Some(st);
+        }
+        let line_bytes = line.as_bytes();
+        let refusals = count_refusals(line_bytes);
+        let answered = is_answer(line_bytes);
+        let non_region = classify_non_region_error(line_bytes);
+        if refusals == 0 && !answered && non_region.is_none() {
+            continue;
+        }
+        // Single-line entries must carry their own stamp; only multiline
+        // MessageTooLarge JSON bodies inherit the opening entry's stamp.
+        let stamp = match (&non_region, line_stamp) {
+            (_, Some(st)) => st,
+            (Some(NonRegionErrorKind::MessageTooLarge { .. }), None) => {
+                let Some(st) = last_stamp else {
+                    continue;
+                };
+                st
+            }
+            _ => continue,
+        };
+        let Some(ago_s) = age_secs(stamp, now) else {
+            continue;
+        };
+        let ago = Duration::from_secs(ago_s as u64);
+        if ago > horizon {
+            continue;
+        }
+        if refusals > 0 {
+            bump(&mut out.refused, ago, refusals);
+            if ago <= recent {
+                bump(&mut out.refused_recent, ago, refusals);
+            }
+        }
+        if answered {
+            bump(&mut out.answered, ago, 1);
+        }
+        if let Some(kind) = non_region {
+            if ago <= recent {
+                out.client_error = Some(match out.client_error.take() {
+                    Some(prev) if prev.ago < ago => NonRegionError {
+                        ago: prev.ago,
+                        count: prev.count + 1,
+                        kind: prev.kind,
+                    },
+                    Some(prev) => NonRegionError {
+                        ago,
+                        count: prev.count + 1,
+                        kind,
+                    },
+                    None => NonRegionError { ago, count: 1, kind },
+                });
+            }
+        }
+    }
+    if let Some(v) = newest_verification(text, now, horizon) {
+        out.verify = Some(v);
+    }
+    out
+}
+
+/// Deterministic variant of `history` taking an explicit clock snapshot so
+/// tests never flake across minute or midnight boundaries.
+pub fn history_at(
+    paths: &[PathBuf],
+    now: crate::utils::LocalClock,
+    recent: Duration,
+    horizon: Duration,
+) -> History {
+    let mut out = History::default();
+    let merge = |dst: &mut Option<Sighting>, src: Option<Sighting>| {
+        if let Some(s) = src {
+            *dst = Some(match *dst {
+                Some(prev) => Sighting {
+                    ago: prev.ago.min(s.ago),
+                    count: prev.count + s.count,
+                },
+                None => s,
+            });
+        }
+    };
     for path in paths {
         let Some(text) = tail(path, HISTORY_TAIL) else {
             continue;
         };
-        for line in text.lines() {
-            let refusals = count_refusals(line.as_bytes());
-            let answered = is_answer(line.as_bytes());
-            if refusals == 0 && !answered {
-                continue;
-            }
-            let Some(ago) = parse_stamp(line).and_then(|at| age_secs(at, now)) else {
-                continue;
-            };
-            let ago = Duration::from_secs(ago as u64);
-            if ago > horizon {
-                continue;
-            }
-            if refusals > 0 {
-                bump(&mut out.refused, ago, refusals);
-                if ago <= recent {
-                    bump(&mut out.refused_recent, ago, refusals);
-                }
-            }
-            if answered {
-                bump(&mut out.answered, ago, 1);
-            }
-        }
-        if let Some(v) = newest_verification(&text, now, horizon) {
+        let part = parse_history_text(&text, now, recent, horizon);
+        merge(&mut out.refused_recent, part.refused_recent);
+        merge(&mut out.refused, part.refused);
+        merge(&mut out.answered, part.answered);
+        if let Some(v) = part.verify {
             if out.verify.as_ref().is_none_or(|o| v.ago < o.ago) {
                 out.verify = Some(v);
             }
         }
+        if let Some(e) = part.client_error {
+            out.client_error = Some(match out.client_error.take() {
+                Some(prev) if prev.ago < e.ago => NonRegionError {
+                    ago: prev.ago,
+                    count: prev.count + e.count,
+                    kind: prev.kind,
+                },
+                Some(prev) => NonRegionError {
+                    ago: e.ago,
+                    count: prev.count + e.count,
+                    kind: e.kind,
+                },
+                None => e,
+            });
+        }
     }
     out
+}
+
+/// `newest_refusal` and `newest_answer` over two windows, from a single pass:
+/// the window asked three questions of the same tail every time the log grew,
+/// and a busy Desktop log grows every second.
+pub fn history(paths: &[PathBuf], recent: Duration, horizon: Duration) -> History {
+    let Some(now) = crate::utils::local_clock() else {
+        return History::default();
+    };
+    history_at(paths, now, recent, horizon)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

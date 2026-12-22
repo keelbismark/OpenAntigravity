@@ -307,6 +307,9 @@ mod windows_impl {
     /// the task is there and non-zero when it is not, and the task is registered
     /// in the root folder, so the bare name is the whole query.
     fn task_exists(task_name: &str) -> bool {
+        if let Some(exists) = crate::platform::fast_win::task_exists_fast(task_name) {
+            return exists;
+        }
         let mut cmd = Command::new("schtasks");
         cmd.args(["/Query", "/TN", task_name]);
         bounded_output(no_window(&mut cmd), HELPER_LIMIT).is_some_and(|o| o.status.success())
@@ -769,8 +772,12 @@ pub fn disable() -> Result<(), String> {
                     String::from_utf8_lossy(&o.stdout).trim() == "yes"
                 });
                 let via_schtasks = task_exists(name);
-                println!("{name}: schtasks={via_schtasks} powershell={via_ps}");
+                let via_reg = crate::platform::fast_win::task_exists_fast(name);
+                println!("{name}: schtasks={via_schtasks} reg={via_reg:?} powershell={via_ps}");
                 assert_eq!(via_schtasks, via_ps, "readers disagree about {name}");
+                if let Some(r) = via_reg {
+                    assert_eq!(r, via_ps, "TaskCache disagrees with PowerShell about {name}");
+                }
             }
         }
 

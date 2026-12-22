@@ -82,8 +82,59 @@ extern "system" {
 
 const HKEY_CURRENT_USER: isize = -2147483647; // 0x80000001
 const HKEY_LOCAL_MACHINE: isize = -2147483646; // 0x80000002
+const KEY_QUERY_VALUE: u32 = 0x0001;
 const KEY_READ: u32 = 0x20019;
 const KEY_WRITE: u32 = 0x20006;
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+const TASK_CACHE_TREE_PREFIX: &str =
+    r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree";
+
+struct RegKey(isize);
+
+impl Drop for RegKey {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe {
+                RegCloseKey(self.0);
+            }
+        }
+    }
+}
+
+/// Checks whether an HKLM subkey exists using least-privilege `KEY_QUERY_VALUE`.
+/// Returns `None` on access-denied or unexpected registry errors so callers can
+/// fall back to another authority (e.g. `schtasks /Query`).
+pub fn registry_key_exists_hklm(subkey: &str) -> Option<bool> {
+    let subkey_w = to_wide(subkey);
+    let mut hkey: isize = 0;
+    let rc = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            subkey_w.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut hkey,
+        )
+    };
+    if rc == 0 && hkey != 0 {
+        let _guard = RegKey(hkey);
+        return Some(true);
+    }
+    if rc == ERROR_FILE_NOT_FOUND {
+        return Some(false);
+    }
+    None
+}
+
+/// Fast Task Scheduler existence probe via `TaskCache\Tree`. Returns `None`
+/// when the registry cannot definitively answer.
+pub fn task_exists_fast(task_name: &str) -> Option<bool> {
+    let clean = task_name.trim_start_matches('\\');
+    if clean.is_empty() || clean.contains('\0') {
+        return Some(false);
+    }
+    registry_key_exists_hklm(&format!(r"{TASK_CACHE_TREE_PREFIX}\{clean}"))
+}
 const REG_SZ: u32 = 1;
 const HWND_BROADCAST: isize = 0xffff;
 const WM_SETTINGCHANGE: u32 = 0x001A;
@@ -328,8 +379,8 @@ pub fn pid_alive_with_name(pid: u32, exe_name: &str) -> bool {
     find_pids_by_name(exe_name).contains(&pid)
 }
 
-/// Finds all running process IDs matching `exe_name` (case-insensitive) using Toolhelp32.
-pub fn find_pids_by_name(exe_name: &str) -> Vec<u32> {
+/// Finds all running process IDs matching `predicate` using Toolhelp32.
+pub fn find_pids_matching<F: Fn(&str) -> bool>(predicate: F) -> Vec<u32> {
     let mut pids = Vec::new();
     let invalid_handle = (-1isize) as *mut std::ffi::c_void;
     unsafe {
@@ -348,7 +399,7 @@ pub fn find_pids_by_name(exe_name: &str) -> Vec<u32> {
                     .position(|&c| c == 0)
                     .unwrap_or(entry.szExeFile.len());
                 let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                if name.eq_ignore_ascii_case(exe_name) {
+                if predicate(&name) {
                     pids.push(entry.th32ProcessID);
                 }
                 if Process32NextW(snapshot, &mut entry) == 0 {
@@ -359,6 +410,11 @@ pub fn find_pids_by_name(exe_name: &str) -> Vec<u32> {
         CloseHandle(snapshot);
     }
     pids
+}
+
+/// Finds all running process IDs matching `exe_name` (case-insensitive) using Toolhelp32.
+pub fn find_pids_by_name(exe_name: &str) -> Vec<u32> {
+    find_pids_matching(|name| name.eq_ignore_ascii_case(exe_name))
 }
 
 /// Returns true if any instance of `exe_name` is running other than `my_pid`.
@@ -641,5 +697,21 @@ mod tests {
         // Delete.
         assert!(set_reg_value(HKEY_CURRENT_USER, TEST_SUBKEY, TEST_NAME, None).is_ok());
         assert_eq!(get_reg_env(HKEY_CURRENT_USER, TEST_SUBKEY, TEST_NAME), None);
+    }
+
+    #[test]
+    fn hklm_key_exists_handles_present_and_missing_keys() {
+        assert_eq!(
+            registry_key_exists_hklm(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+            Some(true)
+        );
+        assert_eq!(
+            registry_key_exists_hklm(r"SOFTWARE\OpenAntigravity\NoSuchKey_7f3c91a2"),
+            Some(false)
+        );
+        assert_eq!(
+            task_exists_fast("Open Antigravity no-such-task 7f3c91a2"),
+            Some(false)
+        );
     }
 }

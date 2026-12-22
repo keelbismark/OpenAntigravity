@@ -22,6 +22,27 @@
     }
 
     #[test]
+    fn egress_cache_invalidates_when_ttl_expires_or_best_interface_changes() {
+        let t0 = Instant::now();
+        let entry = CachedEgress {
+            egress: Some(egress::Egress {
+                if_index: 12,
+                vpn_active: false,
+            }),
+            best_if: Some(12),
+            at: t0,
+            good_for: Duration::from_secs(60),
+        };
+        assert!(egress_cache_hit(&entry, t0 + Duration::from_secs(10), Some(12)));
+        assert!(!egress_cache_hit(&entry, t0 + Duration::from_secs(10), Some(27)));
+        assert!(!egress_cache_hit(&entry, t0 + Duration::from_secs(10), None));
+        assert!(!egress_cache_hit(&entry, t0 + Duration::from_secs(60), Some(12)));
+
+        let unpinned = CachedEgress { best_if: None, ..entry };
+        assert!(egress_cache_hit(&unpinned, t0 + Duration::from_secs(10), Some(99)));
+    }
+
+    #[test]
     fn a_silent_warm_loop_reads_as_a_stalled_relay() {
         let window = Duration::from_secs(300);
         // A second past the window: a stall.
@@ -162,7 +183,15 @@
         invalidate_interface();
         assert!(EGRESS_CACHE.lock().unwrap().is_none());
         if let Ok(mut c) = EGRESS_CACHE.lock() {
-            *c = Some((17, Instant::now(), EGRESS_TTL));
+            *c = Some(CachedEgress {
+                egress: Some(egress::Egress {
+                    if_index: 17,
+                    vpn_active: false,
+                }),
+                best_if: None,
+                at: Instant::now(),
+                good_for: EGRESS_TTL,
+            });
         }
         // Served from the cache: no detection runs, so no process is spawned.
         assert_eq!(isp_interface(), 17);
@@ -178,12 +207,20 @@
         invalidate_interface();
         if let Ok(mut c) = EGRESS_CACHE.lock() {
             // Learned long ago, and only ever good for a moment.
-            *c = Some((17, Instant::now() - Duration::from_secs(60), EGRESS_RETRY));
+            *c = Some(CachedEgress {
+                egress: Some(egress::Egress {
+                    if_index: 17,
+                    vpn_active: false,
+                }),
+                best_if: None,
+                at: Instant::now() - Duration::from_secs(60),
+                good_for: EGRESS_RETRY,
+            });
         }
         let stale = EGRESS_CACHE
             .lock()
             .unwrap()
-            .map(|(_, at, good_for)| at.elapsed() >= good_for);
+            .map(|entry| entry.at.elapsed() >= entry.good_for);
         assert_eq!(stale, Some(true));
         invalidate_interface();
     }

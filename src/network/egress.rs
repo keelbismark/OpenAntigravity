@@ -1,6 +1,12 @@
+use std::collections::{HashMap, HashSet};
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use crate::utils::{powershell, powershell_within};
+use crate::utils::powershell;
+
+#[cfg(target_os = "windows")]
+#[path = "egress_win.rs"]
+mod win_native;
 
 // Finding the ISP-facing interface, and why that is the whole job here.
 //
@@ -41,17 +47,148 @@ const LEGACY_PINNED_PREFIXES: &[&str] = &[
     "2a00:ab00:1233:26::51/128",
 ];
 
+const IF_TYPE_ETHERNET_CSMACD: u32 = 6;
+const IF_TYPE_PPP: u32 = 23;
+const IF_TYPE_SOFTWARE_LOOPBACK: u32 = 24;
+const IF_TYPE_TUNNEL: u32 = 131;
+
+const VPN_SUBSTRINGS: &[&str] = &[
+    "wintun",
+    "wireguard",
+    "amnezia",
+    "openvpn",
+    "tap-windows",
+    "tailscale",
+    "zerotier",
+    "proton",
+    "nordlynx",
+    "mullvad",
+    "surfshark",
+    "expressvpn",
+    "windscribe",
+    "tun2proxy",
+    "sing-box",
+];
+const VPN_WORDS: &[&str] = &["vpn", "happ", "warp"];
+const HOST_BRIDGE_SUBSTRINGS: &[&str] = &[
+    "hyper-v virtual ethernet",
+    "network adapter multiplexor",
+    "mac bridge",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AdapterKind {
+    Isp,
+    Vpn,
+    Loopback,
+    OtherVirtual,
+}
+
 #[derive(Debug, Clone)]
+pub(super) struct AdapterInfo {
+    pub if_index: u32,
+    pub if_type: u32,
+    pub hardware: bool,
+    pub up: bool,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RouteRow {
+    pub if_index: u32,
+    pub dst_ip: Ipv4Addr,
+    pub prefix_len: u8,
+    pub next_hop: Ipv4Addr,
+    pub metric: u32,
+}
+
+fn contains_word(haystack_lower: &str, word: &str) -> bool {
+    haystack_lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == word)
+}
+
+pub(super) fn classify_adapter(adapter: &AdapterInfo) -> AdapterKind {
+    if adapter.if_type == IF_TYPE_SOFTWARE_LOOPBACK {
+        return AdapterKind::Loopback;
+    }
+    let combined = format!("{} {}", adapter.name, adapter.description).to_ascii_lowercase();
+    let is_vpn_type = matches!(adapter.if_type, IF_TYPE_PPP | IF_TYPE_TUNNEL);
+    let is_vpn_name = VPN_SUBSTRINGS.iter().any(|tag| combined.contains(tag))
+        || VPN_WORDS.iter().any(|word| contains_word(&combined, word));
+    if is_vpn_type || is_vpn_name {
+        return AdapterKind::Vpn;
+    }
+    if adapter.hardware {
+        return AdapterKind::Isp;
+    }
+    if adapter.if_type == IF_TYPE_ETHERNET_CSMACD
+        && HOST_BRIDGE_SUBSTRINGS.iter().any(|tag| combined.contains(tag))
+    {
+        return AdapterKind::Isp;
+    }
+    AdapterKind::OtherVirtual
+}
+
+pub(super) fn pick_default_egress(
+    adapters: &[AdapterInfo],
+    routes: &[RouteRow],
+    if_metrics: &HashMap<u32, u32>,
+) -> Option<Egress> {
+    let mut isp_ids = HashSet::new();
+    let mut up_non_loopback = HashSet::new();
+    for a in adapters {
+        if !a.up {
+            continue;
+        }
+        match classify_adapter(a) {
+            AdapterKind::Loopback => {}
+            AdapterKind::Isp => {
+                isp_ids.insert(a.if_index);
+                up_non_loopback.insert(a.if_index);
+            }
+            AdapterKind::Vpn | AdapterKind::OtherVirtual => {
+                up_non_loopback.insert(a.if_index);
+            }
+        }
+    }
+
+    let mut best: Option<(u64, u32)> = None;
+    let mut vpn_active = false;
+    for r in routes {
+        let is_default = r.prefix_len == 0 && r.dst_ip == Ipv4Addr::UNSPECIFIED;
+        let is_split_default = r.prefix_len == 1
+            && (r.dst_ip == Ipv4Addr::UNSPECIFIED || r.dst_ip == Ipv4Addr::new(128, 0, 0, 0));
+        if isp_ids.contains(&r.if_index) {
+            if is_default && r.next_hop != Ipv4Addr::UNSPECIFIED {
+                let total_metric =
+                    r.metric as u64 + if_metrics.get(&r.if_index).copied().unwrap_or(0) as u64;
+                if best.is_none_or(|(m, _)| total_metric < m) {
+                    best = Some((total_metric, r.if_index));
+                }
+            }
+        } else if (is_default || is_split_default) && up_non_loopback.contains(&r.if_index) {
+            vpn_active = true;
+        }
+    }
+
+    best.map(|(_, if_index)| Egress {
+        if_index,
+        vpn_active,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Egress {
     pub if_index: u32,
-    /// True when some non-physical adapter also holds a default route - i.e. a
-    /// tunnel is up and the NRPT path alone cannot work.
+    /// True when some non-ISP adapter also holds a default (or split `/1`) route -
+    /// i.e. a tunnel is up and the NRPT path alone cannot work.
     pub vpn_active: bool,
 }
 
-/// `ifIndex|gateway|vpn`. The gateway itself is not kept - nothing routes any
-/// more - but an interface without one is not an internet-facing link, so its
-/// presence still decides whether the line describes a usable egress.
+/// `ifIndex|gateway|vpn`. Kept for parser compatibility and tests.
+#[cfg(test)]
 fn parse_egress(line: &str) -> Option<Egress> {
     let mut parts = line.trim().split('|');
     let if_index = parts.next()?.trim().parse::<u32>().ok()?;
@@ -67,29 +204,22 @@ fn parse_egress(line: &str) -> Option<Egress> {
     })
 }
 
-/// The default route that belongs to real hardware. `Get-NetAdapter -Physical`
-/// drops WireGuard/TAP tunnels and the Hyper-V/VMware virtual switches in one
-/// go, and requiring a real next hop drops host-only adapters, which carry a
-/// gateway address but no default route.
+/// The default route belonging to the ISP-facing host interface: physical NICs
+/// plus external virtual switches / host bridges (Hyper-V `vEthernet`, Windows
+/// Network Bridge, NIC Teaming), excluding VPN/tunnel adapters.
+///
+/// Uses native Win32 `iphlpapi` tables on Windows (no PowerShell spawn).
+#[cfg(target_os = "windows")]
 pub fn detect() -> Option<Egress> {
-    const SCRIPT: &str = "\
-$phys=@(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | \
-  Where-Object {$_.Status -eq 'Up'} | ForEach-Object {$_.ifIndex}); \
-$def=@(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -PolicyStore ActiveStore -ErrorAction SilentlyContinue); \
-$mine=@($def | Where-Object {$phys -contains $_.ifIndex -and $_.NextHop -ne '0.0.0.0'}); \
-if ($mine.Count -eq 0) { 'none' } else { \
-  $best=$mine | Sort-Object {[int]$_.RouteMetric + \
-    [int](Get-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 \
-      -ErrorAction SilentlyContinue).InterfaceMetric} | Select-Object -First 1; \
-  $vpn=@($def | Where-Object {$phys -notcontains $_.ifIndex}).Count -gt 0; \
-  '{0}|{1}|{2}' -f $best.ifIndex,$best.NextHop,$vpn }";
+    let adapters = win_native::list_adapters()?;
+    let routes = win_native::list_routes_v4()?;
+    let if_metrics = win_native::list_interface_metrics_v4();
+    pick_default_egress(&adapters, &routes, &if_metrics)
+}
 
-    let out = powershell(SCRIPT)?;
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .and_then(parse_egress)
+#[cfg(not(target_os = "windows"))]
+pub fn detect() -> Option<Egress> {
+    None
 }
 
 // Which way the *client* leaves, which is not the question `vpn_active` answers.
@@ -161,76 +291,126 @@ pub struct Reading {
 /// Desktop app and `language_server_windows_x64.exe` in the IDE. The Electron
 /// shell is deliberately not matched - it never carries a gated call, so its
 /// sockets would only add noise to the count.
+#[allow(dead_code)]
 const CLIENT_PROCESS_GLOB: &str = "language_server*";
 
-/// Bound for the probe below. Shorter than `PS_LIMIT`: this is three read-only
-/// cmdlets on a path the user is watching, and if the machine cannot answer that
-/// in fifteen seconds the honest result is `Unknown`, not a frozen menu (I24).
+/// Bound kept for documentation; native Win32 reads complete in milliseconds.
+#[allow(dead_code)]
 const CLIENT_PROBE_LIMIT: Duration = Duration::from_secs(15);
 
-/// Reads where the client's live connections are sourced from.
-///
-/// Port 443 is what says something about egress - the client also holds loopback
-/// sockets to the Electron host bridge, and those do not. With one exception,
-/// and it is the one that matters most now: a connection to **our own proxy
-/// port** is the client telling us it is not making gate connections at all, and
-/// that its egress is the relay's to answer. Counted separately, never as a
-/// tunnel: loopback is not an adapter the routing table has an opinion about.
-///
-/// The same goes for a connection to a loopback address on 443 - that is the
-/// gate hosts' own door (`loopback`), and without this line its source address
-/// (127.x, the loopback adapter, which is not physical) read as a *tunnel*: the
-/// client would have been reported inside a VPN for talking to us.
-pub fn read() -> Reading {
-    let script = format!(
-        "$ids=@(Get-Process -Name '{glob}' -ErrorAction SilentlyContinue | \
-           ForEach-Object {{$_.Id}}); \
-         $rid=@(Get-Process -Name '{relay}' -ErrorAction SilentlyContinue | \
-           ForEach-Object {{$_.Id}}); \
-         if ($ids.Count -eq 0 -and $rid.Count -eq 0) {{ 'none' }} else {{ \
-           $phys=@(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | \
-             Where-Object {{$_.Status -eq 'Up'}} | ForEach-Object {{$_.ifIndex}}); \
-           $ix=@{{}}; \
-           foreach ($a in @(Get-NetIPAddress -ErrorAction SilentlyContinue)) {{ \
-             $ix[($a.IPAddress -split '%')[0]]=$a.InterfaceIndex }}; \
-           $p=0; $t=0; $l=0; $rp=0; $rt=0; \
-           foreach ($c in @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue)) {{ \
-             $mine = $ids -contains $c.OwningProcess; \
-             $ours = $rid -contains $c.OwningProcess; \
-             if (-not $mine -and -not $ours) {{ continue }}; \
-             if ($mine -and $c.RemotePort -eq {port} -and $c.RemoteAddress -eq '{listen}') {{ \
-               $l++; continue }}; \
-             if ($c.RemotePort -ne 443) {{ continue }}; \
-             if ($c.RemoteAddress -like '127.*') {{ if ($mine) {{ $l++ }}; continue }}; \
-             $i=$ix[($c.LocalAddress -split '%')[0]]; \
-             if ($null -eq $i) {{ continue }}; \
-             $hw = $phys -contains $i; \
-             if ($mine) {{ if ($hw) {{ $p++ }} else {{ $t++ }} }} \
-             else {{ if ($hw) {{ $rp++ }} else {{ $rt++ }} }} }}; \
-           '{{0}}|{{1}}|{{2}}|{{3}}|{{4}}' -f $p,$t,$l,$rp,$rt }}",
-        glob = CLIENT_PROCESS_GLOB,
-        relay = relay_process_name(),
-        port = crate::proxy::port(),
-        listen = crate::proxy::LISTEN_IP,
-    );
+fn tally_established_connections(
+    rows: &[(Ipv4Addr, Ipv4Addr, u16, u32)],
+    client_pids: &HashSet<u32>,
+    relay_pids: &HashSet<u32>,
+    isp_ids: &HashSet<u32>,
+    ip_to_if: &HashMap<Ipv4Addr, u32>,
+    proxy_port: u16,
+    proxy_listen: Ipv4Addr,
+) -> Reading {
+    let mut phys = 0u32;
+    let mut tunnel = 0u32;
+    let mut ours = 0u32;
+    let mut relay_phys = 0u32;
+    let mut relay_tunnel = 0u32;
 
-    let Some(out) = powershell_within(&script, CLIENT_PROBE_LIMIT) else {
-        return Reading {
-            client: ClientEgress::Unknown,
-            relay: ClientEgress::Unknown,
+    for &(local_ip, remote_ip, remote_port, pid) in rows {
+        let is_client = client_pids.contains(&pid);
+        let is_relay = relay_pids.contains(&pid);
+        if !is_client && !is_relay {
+            continue;
+        }
+        if is_client && remote_port == proxy_port && remote_ip == proxy_listen {
+            ours += 1;
+            continue;
+        }
+        if remote_port != 443 {
+            continue;
+        }
+        if remote_ip.is_loopback() {
+            if is_client {
+                ours += 1;
+            }
+            continue;
+        }
+        let Some(&if_index) = ip_to_if.get(&local_ip) else {
+            continue;
         };
+        let on_isp = isp_ids.contains(&if_index);
+        if is_client {
+            if on_isp {
+                phys += 1;
+            } else {
+                tunnel += 1;
+            }
+        }
+        if is_relay {
+            if on_isp {
+                relay_phys += 1;
+            } else {
+                relay_tunnel += 1;
+            }
+        }
+    }
+
+    Reading {
+        client: classify_client(phys, tunnel, ours),
+        relay: classify_client(relay_phys, relay_tunnel, 0),
+    }
+}
+
+/// Reads where the client's and relay's live port-443 connections leave from.
+/// Uses native Win32 `GetIfTable2`, `GetUnicastIpAddressTable`, Toolhelp32, and
+/// `GetExtendedTcpTable` on Windows (zero PowerShell spawns).
+#[cfg(target_os = "windows")]
+pub fn read() -> Reading {
+    let unknown = Reading {
+        client: ClientEgress::Unknown,
+        relay: ClientEgress::Unknown,
     };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .map_or(
-            Reading {
-                client: ClientEgress::Unknown,
-                relay: ClientEgress::Unknown,
-            },
-            parse_reading,
-        )
+    let relay_exe = format!("{}.exe", relay_process_name());
+    let client_pids: HashSet<u32> = crate::platform::fast_win::find_pids_matching(|name| {
+        name.to_ascii_lowercase().starts_with("language_server")
+    })
+    .into_iter()
+    .collect();
+    let relay_pids: HashSet<u32> =
+        crate::platform::fast_win::find_pids_by_name(&relay_exe)
+            .into_iter()
+            .collect();
+    if client_pids.is_empty() && relay_pids.is_empty() {
+        return unknown;
+    }
+
+    let Some(adapters) = win_native::list_adapters() else {
+        return unknown;
+    };
+    let isp_ids: HashSet<u32> = adapters
+        .iter()
+        .filter(|a| a.up && classify_adapter(a) == AdapterKind::Isp)
+        .map(|a| a.if_index)
+        .collect();
+    let ip_to_if = win_native::list_ipv4_interface_map();
+    let rows = crate::platform::portcheck::tcp_established_rows_v4();
+    let proxy_listen = crate::proxy::LISTEN_IP
+        .parse::<Ipv4Addr>()
+        .unwrap_or(Ipv4Addr::LOCALHOST);
+    tally_established_connections(
+        &rows,
+        &client_pids,
+        &relay_pids,
+        &isp_ids,
+        &ip_to_if,
+        crate::proxy::port(),
+        proxy_listen,
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read() -> Reading {
+    Reading {
+        client: ClientEgress::Unknown,
+        relay: ClientEgress::Unknown,
+    }
 }
 
 /// `Get-Process` wants the image name without its extension. Taken from the
@@ -246,6 +426,7 @@ fn relay_process_name() -> String {
         })
 }
 
+#[cfg(test)]
 fn parse_reading(line: &str) -> Reading {
     let mut fields = line.trim().split('|').map(|f| f.trim().parse::<u32>().ok());
     let counts = (
@@ -469,12 +650,177 @@ mod tests {
         assert_eq!(vpn_verdict(None), (false, ClientEgress::Unknown));
     }
 
+#[cfg(test)]
     #[test]
     fn egress_line_rejects_garbage() {
         assert!(parse_egress("none").is_none());
         assert!(parse_egress("").is_none());
         assert!(parse_egress("17|-|False").is_none());
         assert!(parse_egress("17|192.168.0.1").is_none());
+    }
+
+    #[test]
+    fn classify_adapter_supports_host_bridges_and_rejects_vpn_false_positives() {
+        let mk = |if_index, if_type, hardware, name: &str, desc: &str| AdapterInfo {
+            if_index,
+            if_type,
+            hardware,
+            up: true,
+            name: name.into(),
+            description: desc.into(),
+        };
+        assert_eq!(
+            classify_adapter(&mk(1, 24, false, "Loopback", "Software Loopback")),
+            AdapterKind::Loopback
+        );
+        assert_eq!(
+            classify_adapter(&mk(2, 6, true, "Ethernet", "Intel I225-V")),
+            AdapterKind::Isp
+        );
+        assert_eq!(
+            classify_adapter(&mk(
+                3,
+                6,
+                false,
+                "vEthernet (External)",
+                "Hyper-V Virtual Ethernet Adapter"
+            )),
+            AdapterKind::Isp
+        );
+        assert_eq!(
+            classify_adapter(&mk(
+                4,
+                6,
+                false,
+                "Network Bridge",
+                "MAC Bridge Miniport"
+            )),
+            AdapterKind::Isp
+        );
+        assert_eq!(
+            classify_adapter(&mk(
+                5,
+                6,
+                false,
+                "vEthernet (External) VPN",
+                "Hyper-V Virtual Ethernet Adapter"
+            )),
+            AdapterKind::Vpn
+        );
+        assert_eq!(
+            classify_adapter(&mk(6, 53, false, "Proton0", "ProtonVPN WireGuard Tunnel")),
+            AdapterKind::Vpn
+        );
+        assert_eq!(
+            classify_adapter(&mk(7, 53, false, "Unhappy", "Unhappy virtual adapter")),
+            AdapterKind::OtherVirtual
+        );
+    }
+
+    #[test]
+    fn pick_default_egress_handles_bridge_split_tunnel_and_down_adapters() {
+        let adapters = vec![
+            AdapterInfo {
+                if_index: 10,
+                if_type: 6,
+                hardware: false,
+                up: true,
+                name: "vEthernet (External)".into(),
+                description: "Hyper-V Virtual Ethernet Adapter".into(),
+            },
+            AdapterInfo {
+                if_index: 20,
+                if_type: 53,
+                hardware: false,
+                up: true,
+                name: "AmneziaWG".into(),
+                description: "WireGuard Tunnel".into(),
+            },
+            AdapterInfo {
+                if_index: 30,
+                if_type: 53,
+                hardware: false,
+                up: false,
+                name: "StaleVPN".into(),
+                description: "OpenVPN".into(),
+            },
+        ];
+        let mut metrics = HashMap::new();
+        metrics.insert(10, 25);
+
+        let no_vpn_routes = vec![
+            RouteRow {
+                if_index: 10,
+                dst_ip: Ipv4Addr::UNSPECIFIED,
+                prefix_len: 0,
+                next_hop: Ipv4Addr::new(192, 168, 1, 1),
+                metric: 10,
+            },
+            // Down adapter must not trigger vpn_active.
+            RouteRow {
+                if_index: 30,
+                dst_ip: Ipv4Addr::UNSPECIFIED,
+                prefix_len: 0,
+                next_hop: Ipv4Addr::UNSPECIFIED,
+                metric: 1,
+            },
+        ];
+        assert_eq!(
+            pick_default_egress(&adapters, &no_vpn_routes, &metrics),
+            Some(Egress {
+                if_index: 10,
+                vpn_active: false
+            })
+        );
+
+        let split_routes = vec![
+            no_vpn_routes[0],
+            RouteRow {
+                if_index: 20,
+                dst_ip: Ipv4Addr::new(128, 0, 0, 0),
+                prefix_len: 1,
+                next_hop: Ipv4Addr::UNSPECIFIED,
+                metric: 5,
+            },
+        ];
+        assert_eq!(
+            pick_default_egress(&adapters, &split_routes, &metrics),
+            Some(Egress {
+                if_index: 10,
+                vpn_active: true
+            })
+        );
+    }
+
+    #[test]
+    fn tally_established_connections_separates_proxy_loopback_isp_and_tunnel() {
+        let mut clients = HashSet::new();
+        clients.insert(100);
+        let mut relays = HashSet::new();
+        relays.insert(200);
+        let mut isp = HashSet::new();
+        isp.insert(10);
+        let mut ip_to_if = HashMap::new();
+        ip_to_if.insert(Ipv4Addr::new(192, 168, 1, 5), 10);
+        ip_to_if.insert(Ipv4Addr::new(10, 8, 0, 2), 20);
+
+        let rows = vec![
+            (Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 53129, 100),
+            (Ipv4Addr::LOCALHOST, Ipv4Addr::new(127, 65, 71, 1), 443, 100),
+            (Ipv4Addr::new(192, 168, 1, 5), Ipv4Addr::new(8, 8, 8, 8), 443, 200),
+            (Ipv4Addr::new(10, 8, 0, 2), Ipv4Addr::new(1, 1, 1, 1), 443, 200),
+        ];
+        let reading = tally_established_connections(
+            &rows,
+            &clients,
+            &relays,
+            &isp,
+            &ip_to_if,
+            53129,
+            Ipv4Addr::LOCALHOST,
+        );
+        assert_eq!(reading.client, ClientEgress::ViaLocalProxy);
+        assert_eq!(reading.relay, ClientEgress::Mixed);
     }
 
     /// The one thing unit tests cannot cover: that the socket really leaves
@@ -520,8 +866,45 @@ mod tests {
         let eg = detect();
         let reading = read();
         let (stand_down, _) = vpn_verdict(eg.as_ref());
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(adapters) = win_native::list_adapters() {
+                println!("adapters ({}):", adapters.len());
+                for a in adapters
+                    .iter()
+                    .filter(|a| a.up && a.if_type != IF_TYPE_SOFTWARE_LOOPBACK)
+                {
+                    println!(
+                        "  if{} type={} hw={} kind={:?} name={:?} desc={:?}",
+                        a.if_index,
+                        a.if_type,
+                        a.hardware,
+                        classify_adapter(a),
+                        a.name,
+                        a.description
+                    );
+                }
+            }
+            if let Some(routes) = win_native::list_routes_v4() {
+                for r in routes.iter().filter(|r| r.prefix_len <= 1) {
+                    println!(
+                        "  route if{} {}/{} via {} metric={}",
+                        r.if_index, r.dst_ip, r.prefix_len, r.next_hop, r.metric
+                    );
+                }
+            }
+            let metrics = win_native::list_interface_metrics_v4();
+            for idx in [1u32, 2, 9, 34] {
+                if let Some(m) = metrics.get(&idx) {
+                    println!("  metric if{idx}={m}");
+                }
+            }
+            let ip_map = win_native::list_ipv4_interface_map();
+            println!("ip_map ({}): {:?}", ip_map.len(), ip_map);
+        }
         println!(
-            "vpn_active: {}\nclient:     {:?}\nслужба:     {:?}\nstand down: {}  (правила DNS {})",
+            "egress:     {:?}\nvpn_active: {}\nclient:     {:?}\nслужба:     {:?}\nstand down: {}  (правила DNS {})",
+            eg,
             eg.as_ref().is_some_and(|e| e.vpn_active),
             reading.client,
             reading.relay,
