@@ -385,7 +385,8 @@ mod tests {
     #[test]
     fn a_file_without_a_trailing_newline_still_gets_a_clean_block() {
         let written = replace_block("127.0.0.1 localhost", Some(&render_block(&entries())));
-        assert!(written.contains("localhost\r\n# OPEN_ANTIGRAVITY_HOSTS_BEGIN"));
+        let sep = NewlineStyle::platform_default().as_str();
+        assert!(written.contains(&format!("localhost{sep}# OPEN_ANTIGRAVITY_HOSTS_BEGIN")));
     }
 
     #[test]
