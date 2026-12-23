@@ -1,0 +1,13 @@
+# Clippy thresholds and domain identifiers adapted from XopoIII/chai.
+
+doc-valid-idents = ["Antigravity", "CloudCode", "SNI", "Win32", "DoH", "NRPT", "ASAR", "WSL", ".."]
+
+cognitive-complexity-threshold = 15
+excessive-nesting-threshold = 5
+type-complexity-threshold = 150
+
+# Restriction lints apply to production code; tests may unwrap, expect, panic, and index fixtures.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
