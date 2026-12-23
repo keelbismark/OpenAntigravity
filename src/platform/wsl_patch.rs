@@ -38,13 +38,17 @@ changed = False
 d = open(p, "rb").read()
 orig = d
 d = d.replace(b"ineligible", b"inexigible")
+d = d.replace(b"license_required", b"licenxe_required")
+d = d.replace(b"licenseRequired", b"licenxeRequired")
 d = d.replace(b"https_proxy", b"OAG_GATEWAY")
 d = d.replace(b"oag_prev_gateway", b"OAG_GATEWAY")
 if d != orig:
-    mode = os.stat(p).st_mode
+    mode = os.stat(p).st_mode | 0o755
     tmp = p + ".oag_tmp"
     with open(tmp, "wb") as f:
         f.write(d)
+        f.flush()
+        os.fsync(f.fileno())
     os.chmod(tmp, mode)
     os.replace(tmp, p)   # atomic: works even while the old binary is mapped
     changed = True
@@ -166,7 +170,7 @@ pub fn patch_all_wsl() -> usize {
     changed
 }
 
-fn list_distros() -> Option<Vec<String>> {
+pub(crate) fn list_distros() -> Option<Vec<String>> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = std::process::Command::new("wsl.exe")
@@ -233,6 +237,10 @@ mod tests {
         // language server.
         assert!(PATCH_SCRIPT.contains("ineligible"));
         assert!(PATCH_SCRIPT.contains("inexigible"));
+        assert!(PATCH_SCRIPT.contains("license_required"));
+        assert!(PATCH_SCRIPT.contains("licenxe_required"));
+        assert!(PATCH_SCRIPT.contains("licenseRequired"));
+        assert!(PATCH_SCRIPT.contains("licenxeRequired"));
         assert!(PATCH_SCRIPT.contains("https_proxy"));
         assert!(PATCH_SCRIPT.contains("OAG_GATEWAY"));
         assert!(PATCH_SCRIPT.contains("environment.d"));

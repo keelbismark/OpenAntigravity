@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use crate::patch_binary::RepatchOutcome;
+#[path = "ide_inplace.rs"]
+pub mod inplace;
 
 /// Suffix of the pristine copy kept beside a JS file we rewrite. Same string the
 /// bootstrap tooling uses, so they interoperate.
@@ -41,20 +43,14 @@ fn backup_once(target: &Path) {
 /// Windows and POSIX). A crash or power loss leaves either the old file or the
 /// new one, never a half-written 15 MB `main.js`.
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
-    // Per process, for the reason `patch_binary::temp_path` gives.
     crate::patch_binary::sweep_stale_temps(path);
-    let tmp = crate::patch_binary::temp_path(path);
-    if let Err(e) = fs::write(&tmp, content) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    match fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    crate::patcher::atomic::write_atomic(path, content.as_bytes()).map_err(std::io::Error::other)
+}
+
+/// Attempts to patch an IDE `app.asar` archive in place without changing its size.
+/// Refuses archives whose script carries `integrity` metadata.
+pub fn patch_ide_asar(app_asar: &Path) -> Result<Option<usize>, String> {
+    inplace::try_patch_in_place(app_asar, backup_once)
 }
 
 /// Restores a JS file we rewrote from its pristine backup, and removes the
@@ -66,13 +62,15 @@ fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
 /// the marker as a last resort and says so - the auth body then stays rewritten,
 /// which still lets Antigravity run; a clean restore needs a reinstall.
 fn restore_js(target: &Path) -> Result<bool, String> {
+    let _lock = crate::patcher::atomic::Lock::acquire(target)?;
     let bak = backup_path(target);
     if bak.exists() {
         let data = fs::read(&bak).map_err(|e| format!("не прочитать бэкап: {}", e))?;
-        let text = String::from_utf8_lossy(&data).into_owned();
-        write_atomic(target, &text)
+        crate::patcher::atomic::write_atomic(target, &data)
             .map_err(|e| format!("не записать {}: {}", target.display(), e))?;
+        crate::patcher::resign::after_resource_restore(target);
         fs::remove_file(&bak).ok();
+        inplace::clear_bytecode_caches();
         return Ok(true);
     }
     let Ok(content) = fs::read_to_string(target) else {
@@ -81,6 +79,8 @@ fn restore_js(target: &Path) -> Result<bool, String> {
     if let Some(stripped) = strip_marker(&content) {
         write_atomic(target, &stripped)
             .map_err(|e| format!("не записать {}: {}", target.display(), e))?;
+        crate::patcher::resign::after_resource_restore(target);
+        inplace::clear_bytecode_caches();
         eprintln!(
             "  [WARN] {}: бэкап отсутствует — снят только маркер, тело патча осталось \
              (для чистого возврата переустановите Antigravity)",
@@ -98,7 +98,9 @@ fn restore_js(target: &Path) -> Result<bool, String> {
 /// Same reasoning as `patch_binary::unpatch_all_binaries`: a bare count turned a
 /// failed restore into a silent success, and the messages went to a console the
 /// window does not have.
-pub fn unpatch_ide_js(inst: &Path) -> Vec<(String, Result<bool, String>)> {
+pub type UnpatchJsOutcome = (String, Result<bool, String>);
+
+pub fn unpatch_ide_js(inst: &Path) -> Vec<UnpatchJsOutcome> {
     let mut out = Vec::new();
     let main_js = inst
         .join("resources")
@@ -184,6 +186,12 @@ pub fn patch_ide(_inst: &Path, main_js: &Path) -> Result<(), String> {
         return Err("Обнаружена старая версия патча. Пожалуйста, выполните чистую переустановку Antigravity IDE перед повторным патчем.".into());
     }
 
+    // Prefer the same-length in-place expression replacement: preserves byte
+    // length, source maps, and ASAR offsets, and clears V8 bytecode caches.
+    if inplace::try_patch_in_place(main_js, backup_once)?.is_some() {
+        return Ok(());
+    }
+
     obfstr::obfstr! {
         let pattern_str = r#"async\s+([A-Za-z_$0-9]+)\(([A-Za-z_$0-9]+)\)\s*\{\s*if\(this\.([A-Za-z_$0-9]+)\.send\(\{type:[A-Za-z_$0-9]+\.isGcpTos\?"GCP_SIGN_IN":"SIGN_IN"\}\),this\.([A-Za-z_$0-9]+)\.resetIsTierGCPTos\(\),this\.[A-Za-z_$0-9]+\.isGoogleInternal\)\{try\{await this\.([A-Za-z_$0-9]+)\.loadCodeAssist\([A-Za-z_$0-9]+\);const\{settings:([A-Za-z_$0-9]+),userTier:([A-Za-z_$0-9]+)\}=await this\.refreshUserStatus\([A-Za-z_$0-9]+\),([A-Za-z_$0-9]+)=([A-Za-z_$0-9]+)\([A-Za-z_$0-9]+\);this\.([A-Za-z_$0-9]+)\.pushUpdate\([A-Za-z_$0-9]+\),this\.[A-Za-z_$0-9]+\.send\(\{type:"AUTH_SUCCESS",tokenInfo:[A-Za-z_$0-9]+\}\),this\.([A-Za-z_$0-9]+)\.fire\(\{settings:[A-Za-z_$0-9]+,userTier:[A-Za-z_$0-9]+\}\)\}catch\(([A-Za-z_$0-9]+)\)\{.*?(?:return\}|return;\s*\})"#;
     }
@@ -231,6 +239,7 @@ pub fn patch_ide(_inst: &Path, main_js: &Path) -> Result<(), String> {
         // then an atomic write so a crash cannot leave a half-written main.js.
         backup_once(main_js);
         write_atomic(main_js, &new_content).map_err(|e| e.to_string())?;
+        inplace::clear_bytecode_caches();
         Ok(())
     } else {
         Err("Сигнатура не найдена (возможно, установлена другая версия)".to_string())
@@ -247,12 +256,26 @@ pub fn patch_ide(_inst: &Path, main_js: &Path) -> Result<(), String> {
 /// user the error) rather than a corrupted `main.js`. An I/O error (the file
 /// briefly locked mid-update) stays `Failed` so it is retried, not written off.
 pub fn repatch_ide_js(main_js: &Path) -> RepatchOutcome {
-    let content = match fs::read_to_string(main_js) {
-        Ok(c) => c,
+    let raw = match fs::read(main_js) {
+        Ok(bytes) => bytes,
         Err(e) => return RepatchOutcome::Failed(e.to_string()),
     };
+    let content = String::from_utf8_lossy(&raw);
     if has_marker(&content) && !detect_stacked_ide(&content) {
         return RepatchOutcome::AlreadyPatched;
+    }
+    if let Ok(scan) = inplace::scan_bytes(main_js, &raw) {
+        if scan.spans.is_empty() && scan.existing > 0 {
+            return RepatchOutcome::AlreadyPatched;
+        }
+        if !scan.spans.is_empty() {
+            return match inplace::try_patch_in_place(main_js, backup_once) {
+                Ok(Some(0)) => RepatchOutcome::AlreadyPatched,
+                Ok(Some(n)) => RepatchOutcome::Repatched(n),
+                Ok(None) => RepatchOutcome::SignatureMissing,
+                Err(e) => RepatchOutcome::Failed(e),
+            };
+        }
     }
     match patch_ide(Path::new(""), main_js) {
         Ok(()) => RepatchOutcome::Repatched(1),
@@ -287,7 +310,7 @@ pub fn patch_desktop(_inst: &Path, main_js: &Path) -> Result<bool, String> {
     // No JS modification needed — skip proxy hook and inline patches.
     if is_new_desktop_architecture(&cleaned) {
         if cleaned != content {
-            fs::write(main_js, &cleaned).map_err(|e| e.to_string())?;
+            write_atomic(main_js, &cleaned).map_err(|e| e.to_string())?;
             println!("  [INFO] Удалён устаревший JS-патч");
         }
         println!("  [INFO] v2.4+ архитектура — JS-патч не требуется (auth в Language Server)");
@@ -465,7 +488,7 @@ _elec.app.whenReady = function() {
         inline_patched,
         crate::canary::file_marker()
     );
-    fs::write(main_js, new_content).map_err(|e| e.to_string())?;
+    write_atomic(main_js, &new_content).map_err(|e| e.to_string())?;
     Ok(true)
 }
 

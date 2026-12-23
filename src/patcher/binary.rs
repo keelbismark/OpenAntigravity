@@ -1,8 +1,14 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
+
+#[cfg(test)]
+use super::binary_inspect::{contains_subslice, inspect_file_stream};
+pub use super::binary_inspect::{binary_targets, inspect_file, inspect_install, FileState, InstallState};
 
 // Two edits are made to the native binaries, both same-length renames of a
 // string literal. Same length means offsets, relocations and the PE layout are
@@ -51,18 +57,25 @@ fn count_occurrences(data: &[u8], needle: &[u8]) -> usize {
     memchr::memmem::Finder::new(needle).find_iter(data).count()
 }
 
-/// Writes the binary back atomically: a sibling temp on the same directory, then
-/// a rename over the target. A crash or power loss mid-write leaves either the
-/// old binary or the new one, never a truncated 135 MB executable that would fail
-/// to launch. A running executable is locked on Windows, so the owning process is
-/// killed and the write retried only if the first attempt actually fails.
-fn write_binary(bin_path: &Path, data: &[u8]) -> Result<(), String> {
-    if write_atomic(bin_path, data).is_ok() {
+/// Writes the binary back atomically via a unique synced staged file and
+/// optional macOS ad-hoc signing, killing the owning process only if busy.
+fn write_binary_signed(bin_path: &Path, data: &[u8], sign: bool) -> Result<(), String> {
+    let attempt = || -> Result<(), String> {
+        let staged = crate::patcher::atomic::write_staged(bin_path, "bin", data)?;
+        if sign {
+            if let Err(err) = crate::patcher::resign::sign_staged(&staged) {
+                let _ = fs::remove_file(&staged);
+                return Err(err);
+            }
+        }
+        crate::patcher::atomic::install(&staged, bin_path)
+    };
+    if attempt().is_ok() {
         return Ok(());
     }
     kill_holder(bin_path);
     thread::sleep(Duration::from_millis(500));
-    write_atomic(bin_path, data).map_err(|e| e.to_string())
+    attempt()
 }
 
 /// Kills whatever process holds `bin_path` open so the write can be retried.
@@ -100,6 +113,7 @@ pub fn kill_holder(bin_path: &Path) {
 }
 
 /// Where a patched copy of `target` is written before it is renamed over it.
+#[cfg(test)]
 pub(crate) fn temp_path(target: &Path) -> PathBuf {
     let mut tmp = target.as_os_str().to_os_string();
     tmp.push(format!(".{}{}", std::process::id(), TEMP_SUFFIX));
@@ -155,35 +169,11 @@ pub(crate) fn sweep_stale_temps(target: &Path) {
 /// binary in place. Separate temps make every rename a whole file.
 fn write_atomic(bin_path: &Path, data: &[u8]) -> std::io::Result<()> {
     sweep_stale_temps(bin_path);
-    let tmp = temp_path(bin_path);
-    if let Err(e) = fs::write(&tmp, data) {
-        // A full disk leaves a partial 150 MB copy; nothing else would remove it.
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    // On Unix a fresh temp file is created 0644, and renaming it over the language
-    // server would strip the execute bit - a non-executable binary the app then
-    // cannot launch. Copy the original's mode onto the temp before the rename so
-    // the patched file stays exactly as runnable as the one it replaces. No-op on
-    // Windows, where executability is not a file-mode bit.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(bin_path)
-            .map(|m| m.permissions().mode())
-            .unwrap_or(0o755);
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
-    }
-    match fs::rename(&tmp, bin_path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    crate::patcher::atomic::write_atomic(bin_path, data).map_err(std::io::Error::other)
 }
 
 /// The field name rewrites stored in obfuscated literals.
+#[cfg(test)]
 pub(crate) fn field_signatures() -> ([u8; 10], [u8; 10]) {
     obfstr::obfstr! {
         let from = "ineligible";
@@ -206,29 +196,217 @@ pub(crate) fn proxy_var_original() -> [u8; 11] {
     p
 }
 
+type RenamePair = (Vec<u8>, Vec<u8>);
+
+/// All same-length eligibility/plan literal rename pairs stored via `obfstr!`.
+pub(crate) fn rename_pairs() -> Vec<RenamePair> {
+    obfstr::obfstr! {
+        let ineligible_from = "ineligible";
+        let ineligible_to = "inexigible";
+        let lic_snake_from = "license_required";
+        let lic_snake_to = "licenxe_required";
+        let lic_camel_from = "licenseRequired";
+        let lic_camel_to = "licenxeRequired";
+    }
+    vec![
+        (
+            ineligible_from.as_bytes().to_vec(),
+            ineligible_to.as_bytes().to_vec(),
+        ),
+        (
+            lic_snake_from.as_bytes().to_vec(),
+            lic_snake_to.as_bytes().to_vec(),
+        ),
+        (
+            lic_camel_from.as_bytes().to_vec(),
+            lic_camel_to.as_bytes().to_vec(),
+        ),
+    ]
+}
+
+fn replace_pairs(data: &mut [u8], pairs: &[RenamePair], reverse: bool) -> usize {
+    let mut total = 0;
+    for (from, to) in pairs {
+        if reverse {
+            total += replace_all(data, to, from);
+        } else {
+            total += replace_all(data, from, to);
+        }
+    }
+    total
+}
+
+fn count_pairs(data: &[u8], pairs: &[RenamePair], patched_side: bool) -> usize {
+    pairs
+        .iter()
+        .map(|(from, to)| count_occurrences(data, if patched_side { to } else { from }))
+        .sum()
+}
+
 fn rewrite(bin_path: &Path, from: &[u8], to: &[u8]) -> Result<usize, String> {
-    let mut data = fs::read(bin_path).map_err(|e| e.to_string())?;
-    let replaced = replace_all(&mut data, from, to);
+    let _lock = crate::patcher::atomic::Lock::acquire(bin_path)?;
+    let data = fs::read(bin_path).map_err(|e| e.to_string())?;
+    let mut patched = data.clone();
+    let replaced = replace_all(&mut patched, from, to);
     if replaced == 0 {
-        // Nothing to do - report whether the target state is already in place.
         return if count_occurrences(&data, to) > 0 {
             Ok(0)
         } else {
             Err("Сигнатура не найдена".to_string())
         };
     }
-    write_binary(bin_path, &data)?;
+    let is_native = crate::patcher::vendor::is_native_container(&data);
+    if is_native {
+        crate::patcher::resign::preflight(bin_path)?;
+        crate::patcher::atomic::verify_unchanged(bin_path, &data)?;
+        crate::patcher::pe::fixup_if_pe(&mut patched);
+    }
+    write_binary_signed(bin_path, &patched, is_native)?;
+    if is_native {
+        crate::patcher::resign::after_patch(bin_path, &data)?;
+    }
     Ok(replaced)
 }
 
+fn apply_binary_patch(
+    bin_path: &Path,
+    data: &[u8],
+    pairs: &[RenamePair],
+    extra_proxy: bool,
+) -> Result<(usize, usize, bool), String> {
+    let gate_set = crate::patcher::gates::collect_gates(data);
+    if let Some(error) = gate_set.error {
+        return Err(error);
+    }
+    let stock_renames = count_pairs(data, pairs, false);
+    let already_renames = count_pairs(data, pairs, true);
+    let already_patched = already_renames > 0 || gate_set.patched;
+    let is_native = crate::patcher::vendor::is_native_container(data);
+
+    let mut proxy_count = 0usize;
+    let mut patched = data.to_vec();
+    let renamed = replace_pairs(&mut patched, pairs, false);
+    if extra_proxy {
+        let proxy_from = proxy_var_original();
+        proxy_count = replace_all(&mut patched, PREV_PROXY_VAR.as_bytes(), PROXY_VAR_NEW.as_bytes())
+            + replace_all(&mut patched, &proxy_from, PROXY_VAR_NEW.as_bytes());
+    }
+    let gates_applied = if gate_set.stock.is_empty() {
+        0
+    } else {
+        crate::patcher::gates::apply_gates(&mut patched, &gate_set.stock)?
+    };
+    let total = renamed + gates_applied;
+
+    if stock_renames == 0 && gate_set.stock.is_empty() {
+        if already_patched {
+            if proxy_count > 0 {
+                let _ = write_atomic(bin_path, &patched);
+            }
+            return Ok((0, proxy_count, true));
+        }
+        if gate_set.blocked {
+            return Err(
+                "Обнаружена неоднозначная форма шлюза; файл оставлен без изменений".to_owned(),
+            );
+        }
+        return Err("Сигнатура не найдена".to_string());
+    }
+
+    if is_native && !already_patched {
+        crate::patcher::vendor::verify(bin_path, data)?;
+    }
+    if is_native {
+        crate::patcher::resign::preflight(bin_path)?;
+        crate::patcher::atomic::verify_unchanged(bin_path, data)?;
+        if !already_patched {
+            crate::patcher::binary_backup::remember(bin_path, data)?;
+        }
+        crate::patcher::pe::fixup_if_pe(&mut patched);
+    }
+    write_binary_signed(bin_path, &patched, is_native)?;
+    if is_native {
+        crate::patcher::resign::after_patch(bin_path, data)?;
+        let verify_state = inspect_file(bin_path);
+        let verify_gates = fs::read(bin_path)
+            .ok()
+            .map(|after| crate::patcher::gates::collect_gates(&after));
+        let ok_literals =
+            stock_renames == 0 || matches!(verify_state, FileState::Patched);
+        let ok_gates = gate_set.stock.is_empty()
+            || verify_gates
+                .as_ref()
+                .is_some_and(|g| g.stock.is_empty() && g.error.is_none());
+        if !ok_literals || !ok_gates {
+            let rolled_back = write_binary_signed(bin_path, data, is_native).is_ok();
+            if rolled_back {
+                crate::patcher::resign::after_restore(bin_path);
+            }
+            return Err(format!(
+                "Проверка после патча не прошла{}",
+                if rolled_back {
+                    "; оригинал восстановлен"
+                } else {
+                    "; откат не удался"
+                }
+            ));
+        }
+    }
+    Ok((total, proxy_count, already_patched))
+}
+
 pub fn patch_binary(_inst: &Path, bin_path: &Path) -> Result<usize, String> {
-    let (old_bytes, new_bytes) = field_signatures();
-    rewrite(bin_path, &old_bytes, &new_bytes)
+    let _lock = crate::patcher::atomic::Lock::acquire(bin_path)?;
+    let data = fs::read(bin_path).map_err(|e| e.to_string())?;
+    let pairs = rename_pairs();
+    let (total, _, _) = apply_binary_patch(bin_path, &data, &pairs, false)?;
+    Ok(total)
 }
 
 pub fn unpatch_binary(bin_path: &Path) -> Result<usize, String> {
-    let (old_bytes, new_bytes) = field_signatures();
-    rewrite(bin_path, &new_bytes, &old_bytes)
+    let _lock = crate::patcher::atomic::Lock::acquire(bin_path)?;
+    let mut data = fs::read(bin_path).map_err(|e| e.to_string())?;
+    let pairs = rename_pairs();
+    let already_renames = count_pairs(&data, &pairs, true);
+    let unified = crate::patcher::gates::unified::detect(&data).ok();
+    let unified_patched = unified
+        .as_ref()
+        .is_some_and(|f| f.state == crate::patcher::gates::unified::State::Patched);
+    if let Ok(true) = crate::patcher::binary_backup::restore_verified(bin_path, write_binary_signed)
+    {
+        return Ok(already_renames + usize::from(unified_patched));
+    }
+    let mut reverted = replace_pairs(&mut data, &pairs, true);
+    if let Some(finding) =
+        unified.filter(|f| f.state == crate::patcher::gates::unified::State::Patched)
+    {
+        if let Some(stock) = crate::patcher::gates::unified::stock_bytes(finding.arch) {
+            let slot = finding
+                .offset
+                .checked_add(stock.len())
+                .and_then(|end| data.get_mut(finding.offset..end));
+            if let Some(slot) = slot {
+                slot.copy_from_slice(stock);
+                reverted += 1;
+            }
+        }
+    }
+    if reverted == 0 {
+        return if count_pairs(&data, &pairs, false) > 0 {
+            Ok(0)
+        } else {
+            Err("Сигнатура не найдена".to_string())
+        };
+    }
+    let is_native = crate::patcher::vendor::is_native_container(&data);
+    if is_native {
+        crate::patcher::pe::fixup_if_pe(&mut data);
+    }
+    write_binary_signed(bin_path, &data, is_native)?;
+    if is_native {
+        crate::patcher::resign::after_restore(bin_path);
+    }
+    Ok(reverted)
 }
 
 /// The name the patched language server reads its proxy URL from, in place of
@@ -347,114 +525,24 @@ pub enum RepatchOutcome {
 /// the same step - which is what enforces "no unpatched server keeps running"
 /// without ever touching the editor shell.
 pub fn repatch_if_needed(bin_path: &Path) -> RepatchOutcome {
-    let (from, to) = field_signatures();
-    let proxy_from = proxy_var_original();
-    let mut data = match fs::read(bin_path) {
+    let _lock = match crate::patcher::atomic::Lock::acquire(bin_path) {
+        Ok(lock) => lock,
+        Err(e) => return RepatchOutcome::Failed(e),
+    };
+    let data = match fs::read(bin_path) {
         Ok(d) => d,
         Err(e) => return RepatchOutcome::Failed(e.to_string()),
     };
-    let replaced = replace_all(&mut data, &from, &to);
-    // All three renames ride in one read and one write. An update restores both
-    // at once, and a machine upgrading from a build that only knew the first
-    // gets the second here without a second pass over 150 MB. The previous
-    // generation's proxy name goes first: a binary it patched carries that name
-    // rather than the original, so the original rewrite below would find
-    // nothing and the file would be left reading a variable we no longer write.
-    let proxy = replace_all(&mut data, PREV_PROXY_VAR.as_bytes(), PROXY_VAR_NEW.as_bytes())
-        + replace_all(&mut data, &proxy_from, PROXY_VAR_NEW.as_bytes());
-    if replaced == 0 {
-        if count_occurrences(&data, &to) == 0 {
-            return RepatchOutcome::SignatureMissing;
-        }
-        // The patch is in place; only the proxy channel was missing. Write for
-        // that alone, but report what the watchdog cares about: nothing about
-        // the unlock itself changed.
-        //
-        // `write_atomic`, deliberately not `write_binary`: the latter answers a
-        // locked file by killing whatever holds it, and this edit is additive -
-        // the server is unlocked and working, it just has no local-proxy route
-        // yet. Killing a running language server mid-session for that is a worse
-        // outcome than waiting; the file settles and the next poll retries.
-        if proxy > 0 {
-            let _ = write_atomic(bin_path, &data);
-        }
-        return RepatchOutcome::AlreadyPatched;
-    }
-    match write_binary(bin_path, &data) {
-        Ok(()) => RepatchOutcome::Repatched(replaced),
+    let pairs = rename_pairs();
+    match apply_binary_patch(bin_path, &data, &pairs, true) {
+        Ok((0, _, true)) => RepatchOutcome::AlreadyPatched,
+        Ok((n, _, _)) => RepatchOutcome::Repatched(n),
+        Err(e) if e.contains("Сигнатура") => RepatchOutcome::SignatureMissing,
         Err(e) => RepatchOutcome::Failed(e),
     }
 }
 
 /// Native binaries that carry the eligibility check, for a given install root.
-///
-/// The list is cross-platform on purpose: a Windows install never has the Linux
-/// names and vice versa, and everything is filtered by `exists()`, so one list
-/// serves both. On Linux the language-server filename carries a
-/// `_linux_x64`-style platform suffix that can drift between builds, so instead
-/// of hardcoding it the two `bin` directories are globbed for any
-/// `language_server*` file - whatever the exact suffix, the signature scan then
-/// decides whether it is really a target.
-pub fn binary_targets(inst: &Path) -> Vec<PathBuf> {
-    let resources_bin = inst.join("resources").join("bin");
-    let ext_bin = inst
-        .join("resources")
-        .join("app")
-        .join("extensions")
-        .join("antigravity")
-        .join("bin");
-
-    let mut targets: Vec<PathBuf> = vec![
-        // CLI: `agy.exe` on Windows, bare `agy` on Linux/macOS.
-        inst.join("agy.exe"),
-        inst.join("agy"),
-        // Desktop's own language server.
-        resources_bin.join("language_server.exe"),
-        resources_bin.join("language_server"),
-        // IDE's bundled language server, Windows-named.
-        ext_bin.join("language_server_windows_x64.exe"),
-        ext_bin.join("language_server.exe"),
-    ];
-
-    // Any other `language_server*` in the two bin dirs - catches the Linux/macOS
-    // platform-suffixed names (`language_server_linux_x64`, `..._darwin_arm64`, …)
-    // without pinning the exact spelling.
-    for dir in [&ext_bin, &resources_bin] {
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                // Never a patch temp: `language_server_linux_x64.<pid>.agtmp`
-                // matches the prefix for the second or so it exists.
-                let is_ls = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("language_server") && !n.ends_with(TEMP_SUFFIX));
-                if is_ls && path.is_file() && !targets.contains(&path) {
-                    targets.push(path);
-                }
-            }
-        }
-    }
-
-    targets.retain(|p| p.exists());
-
-    // On Unix a CLI like `agy` is frequently a symlink in a PATH dir pointing at
-    // the real binary; resolve it so the patch edits the actual file, and dedup by
-    // the resolved path so the same file reached two ways is not patched twice.
-    #[cfg(unix)]
-    {
-        let mut seen = std::collections::HashSet::new();
-        targets = targets
-            .into_iter()
-            .map(|p| fs::canonicalize(&p).unwrap_or(p))
-            .filter(|p| seen.insert(p.clone()))
-            .collect();
-    }
-
-    targets.dedup();
-    targets
-}
-
 /// Closes Antigravity before a patch run.
 ///
 /// Silent: the only caller left is the window's worker thread, which has no
@@ -591,175 +679,54 @@ pub fn patch_all_binaries(inst: &Path) -> BinarySummary {
         proxy_var: 0,
         proxy_var_retryable: false,
     };
+    let pairs = rename_pairs();
     for bin in binary_targets(inst) {
         let label = bin
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        // Deliberately silent. The caller prints one progress line per install
-        // and then its result on the same row; a line from here lands in the
-        // middle of it and pushes the result onto its own. Failures are not
-        // lost - they are counted here and named by `binary_failure_message`.
-        match patch_binary(inst, &bin) {
-            Ok(_) => summary.ok += 1,
+        // Single atomic pass: eligibility literals, Go gates, and proxy-var rename
+        // all ride in one read, PE fixup, write, resign, and read-back verification.
+        let lock = match crate::patcher::atomic::Lock::acquire(&bin) {
+            Ok(l) => l,
+            Err(e) => {
+                summary.failed += 1;
+                summary.proxy_var_retryable = true;
+                summary.last_error = Some(format!("{}: {}", label, e));
+                continue;
+            }
+        };
+        let data = match fs::read(&bin) {
+            Ok(d) => d,
+            Err(e) => {
+                summary.failed += 1;
+                summary.proxy_var_retryable = true;
+                summary.last_error = Some(format!("{}: {}", label, e));
+                continue;
+            }
+        };
+        match apply_binary_patch(&bin, &data, &pairs, true) {
+            Ok((_, proxy_rewrites, _)) => {
+                summary.ok += 1;
+                if proxy_rewrites > 0 || memchr::memmem::find(&data, PROXY_VAR_NEW.as_bytes()).is_some()
+                {
+                    summary.proxy_var += 1;
+                }
+            }
             Err(e) => {
                 summary.failed += 1;
                 summary.last_error = Some(format!("{}: {}", label, e));
+                drop(lock);
+                match patch_proxy_var(&bin) {
+                    Ok(_) => summary.proxy_var += 1,
+                    Err(pe) if !pe.contains("Сигнатура") => summary.proxy_var_retryable = true,
+                    Err(_) => {}
+                }
             }
-        }
-        // Additive and separately judged: a binary whose proxy literal is not
-        // where this build expects it is still unlocked, so it never touches
-        // `failed`. `Ok(0)` is "already renamed", which counts as carrying it.
-        match patch_proxy_var(&bin) {
-            Ok(_) => summary.proxy_var += 1,
-            // `rewrite` says "Сигнатура не найдена" for a literal that is not
-            // there and anything else for an I/O problem. Only the second is
-            // worth telling the user to retry.
-            Err(e) if !e.contains("Сигнатура") => summary.proxy_var_retryable = true,
-            Err(_) => {}
         }
     }
     summary
-}
-
-/// What a read-only look at one install found. Nothing here writes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FileState {
-    /// The patched name is present - this file is done.
-    Patched,
-    /// The original name is present and the patched one is not.
-    Unpatched,
-    /// Neither name is there: a build we do not know how to patch.
-    SignatureMissing,
-    /// Could not be read at all (missing file, permissions).
-    Unreadable(String),
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstallState {
-    pub files: Vec<(std::path::PathBuf, FileState)>,
-}
-
-#[allow(dead_code)]
-impl InstallState {
-    /// True only when every native binary we know about is patched.
-    pub fn fully_patched(&self) -> bool {
-        !self.files.is_empty()
-            && self
-                .files
-                .iter()
-                .all(|(_, state)| *state == FileState::Patched)
-    }
-
-    /// True when some are patched and some are not - what an interrupted run
-    /// or a half-finished auto-update leaves behind.
-    pub fn partially_patched(&self) -> bool {
-        let has_patched = self
-            .files
-            .iter()
-            .any(|(_, state)| *state == FileState::Patched);
-        let has_not_patched = self
-            .files
-            .iter()
-            .any(|(_, state)| *state != FileState::Patched);
-        has_patched && has_not_patched
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
-    }
-}
-
-const INSPECT_CHUNK_SIZE: usize = 1024 * 1024; // 1 MiB stream buffer
-
-#[cfg(test)]
-fn contains_subslice(data: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    if data.len() < needle.len() {
-        return false;
-    }
-    memchr::memmem::find(data, needle).is_some()
-}
-
-/// Inspects one binary file on disk in a streaming manner using a 1 MiB buffer
-/// with overlap to prevent missing matches at buffer boundaries.
-#[allow(dead_code)]
-pub fn inspect_file(bin_path: &Path) -> FileState {
-    inspect_file_stream(bin_path, INSPECT_CHUNK_SIZE)
-}
-
-fn inspect_file_stream(bin_path: &Path, chunk_size: usize) -> FileState {
-    let (unpatched, patched) = field_signatures();
-    let max_needle = unpatched.len().max(patched.len());
-    let overlap_len = max_needle.saturating_sub(1);
-    let patched_finder = memchr::memmem::Finder::new(&patched);
-    let unpatched_finder = memchr::memmem::Finder::new(&unpatched);
-
-    let mut file = match fs::File::open(bin_path) {
-        Ok(f) => f,
-        Err(e) => return FileState::Unreadable(e.to_string()),
-    };
-
-    use std::io::Read;
-    let mut buf = vec![0u8; chunk_size.max(max_needle)];
-    let mut overlap = 0;
-    let mut found_unpatched = false;
-
-    loop {
-        let mut bytes_read = 0;
-        while overlap + bytes_read < buf.len() {
-            match file.read(&mut buf[overlap + bytes_read..]) {
-                Ok(0) => break,
-                Ok(n) => bytes_read += n,
-                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return FileState::Unreadable(e.to_string()),
-            }
-        }
-
-        if bytes_read == 0 {
-            break;
-        }
-
-        let valid_len = overlap + bytes_read;
-        let slice = &buf[..valid_len];
-        if patched_finder.find(slice).is_some() {
-            return FileState::Patched;
-        }
-        if !found_unpatched && unpatched_finder.find(slice).is_some() {
-            found_unpatched = true;
-        }
-
-        if overlap + bytes_read < buf.len() {
-            break;
-        }
-
-        overlap = overlap_len.min(valid_len);
-        buf.copy_within(valid_len - overlap..valid_len, 0);
-    }
-
-    if found_unpatched {
-        FileState::Unpatched
-    } else {
-        FileState::SignatureMissing
-    }
-}
-
-/// Reads every native binary of one install and reports whether each carries the
-/// patched name. Read-only: opens files for reading, writes nothing, spawns no
-/// child process, kills no process.
-#[allow(dead_code)]
-pub fn inspect_install(install: &std::path::Path) -> InstallState {
-    let targets = binary_targets(install);
-    let mut files = Vec::with_capacity(targets.len());
-    for target in targets {
-        let state = inspect_file(&target);
-        files.push((target, state));
-    }
-    InstallState { files }
 }
 
 /// Reverses the binary patch so an install can be returned to stock without
@@ -770,7 +737,9 @@ pub fn inspect_install(install: &std::path::Path) -> InstallState {
 /// that one file failed, and the caller used to read "reverted 1 of 2" as a
 /// clean revert. The window has no console for the difference to appear on
 /// either.
-pub fn unpatch_all_binaries(inst: &Path) -> Vec<(String, Result<usize, String>)> {
+pub type UnpatchBinaryOutcome = (String, Result<usize, String>);
+
+pub fn unpatch_all_binaries(inst: &Path) -> Vec<UnpatchBinaryOutcome> {
     let mut results = Vec::new();
     for bin in binary_targets(inst) {
         let label = bin
@@ -1193,6 +1162,37 @@ mod tests {
             }
             other => panic!("expected FileState::Unreadable, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn partial_and_license_literal_renames_round_trip() {
+        let dir = std::env::temp_dir().join(format!("oag_partial_lic_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let bin = dir.join("mixed.bin");
+        let original = b"..ineligible..license_required..licenseRequired..".to_vec();
+        fs::write(&bin, &original).expect("write stock");
+        assert_eq!(inspect_file(&bin), FileState::Unpatched);
+
+        let patched = patch_binary(Path::new(""), &bin).expect("patch all 3 pairs");
+        assert_eq!(patched, 3);
+        assert_eq!(inspect_file(&bin), FileState::Patched);
+        assert_eq!(patch_binary(Path::new(""), &bin).expect("idempotent"), 0);
+
+        let partial = dir.join("partial.bin");
+        fs::write(&partial, b"..inexigible..license_required..").expect("write partial");
+        assert_eq!(inspect_file(&partial), FileState::Partial);
+        let state = InstallState {
+            files: vec![(partial.clone(), FileState::Partial)],
+        };
+        assert!(!state.fully_patched());
+        assert!(state.partially_patched());
+        assert_eq!(patch_binary(Path::new(""), &partial).expect("finish partial"), 1);
+        assert_eq!(inspect_file(&partial), FileState::Patched);
+
+        assert_eq!(unpatch_binary(&bin).expect("revert all 3 pairs"), 3);
+        assert_eq!(fs::read(&bin).expect("read reverted"), original);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

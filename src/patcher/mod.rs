@@ -1,4 +1,12 @@
 pub mod asar;
+pub mod atomic;
 pub mod binary;
+mod binary_backup;
+mod binary_inspect;
+pub mod gates;
+pub mod gopclntab;
 pub mod ide;
+pub mod pe;
+pub mod resign;
+pub mod vendor;
 pub mod watchdog;
