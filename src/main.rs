@@ -365,14 +365,16 @@ fn scan_running_processes() -> Vec<PathBuf> {
             continue;
         }
         let exe_link = e.path().join("exe");
-        if let Ok(target) = fs::read_link(&exe_link) {
-            let t = target.to_string_lossy().to_lowercase();
-            if t.contains("antigravity") || t.contains("agy") || t.contains("language_server") {
-                if let Some(root) = resolve_install_root(&target) {
-                    if !out.contains(&root) {
-                        out.push(root);
-                    }
-                }
+        let Ok(target) = fs::read_link(&exe_link) else {
+            continue;
+        };
+        let t = target.to_string_lossy().to_lowercase();
+        if !(t.contains("antigravity") || t.contains("agy") || t.contains("language_server")) {
+            continue;
+        }
+        if let Some(root) = resolve_install_root(&target) {
+            if !out.contains(&root) {
+                out.push(root);
             }
         }
     }
@@ -403,28 +405,32 @@ fn scan_desktop_files() -> Vec<PathBuf> {
             if !l.contains("antigravity") && !l.contains("agy") {
                 continue;
             }
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if let Some(cmd) = trimmed.strip_prefix("Exec=") {
-                    let first_token = cmd.split_whitespace().next().unwrap_or_default();
-                    let exec_path = PathBuf::from(first_token);
-                    if let Some(root) = resolve_install_root(&exec_path) {
-                        if !out.contains(&root) {
-                            out.push(root);
-                        }
-                    }
-                } else if let Some(path_val) = trimmed.strip_prefix("Path=") {
-                    let dir_path = PathBuf::from(path_val.trim());
-                    if let Some(root) = resolve_install_root(&dir_path) {
-                        if !out.contains(&root) {
-                            out.push(root);
-                        }
-                    }
-                }
-            }
+            collect_desktop_install_roots(&content, &mut out);
         }
     }
     out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn collect_desktop_install_roots(content: &str, out: &mut Vec<PathBuf>) {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let candidate = if let Some(cmd) = trimmed.strip_prefix("Exec=") {
+            cmd.split_whitespace().next().map(PathBuf::from)
+        } else {
+            trimmed
+                .strip_prefix("Path=")
+                .map(|val| PathBuf::from(val.trim()))
+        };
+        let Some(path) = candidate else {
+            continue;
+        };
+        if let Some(root) = resolve_install_root(&path) {
+            if !out.contains(&root) {
+                out.push(root);
+            }
+        }
+    }
 }
 
 /// Resolves install locations using fast filesystem checks, directory scans,

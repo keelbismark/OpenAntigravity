@@ -859,21 +859,24 @@ fn current_env(name: &str) -> Option<String> {
             }
         }
     }
-    if let Ok(path) = environment_d_path() {
-        if let Ok(content) = fs::read_to_string(&path) {
-            let prefix = format!("{}=", name);
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with('#') {
-                    continue;
-                }
-                if let Some(val) = trimmed.strip_prefix(&prefix) {
-                    let val_trimmed = val.trim().to_string();
-                    if !val_trimmed.is_empty() {
-                        return Some(val_trimmed);
-                    }
-                }
-            }
+    let Ok(path) = environment_d_path() else {
+        return None;
+    };
+    let Ok(content) = fs::read_to_string(&path) else {
+        return None;
+    };
+    let prefix = format!("{}=", name);
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(val) = trimmed.strip_prefix(&prefix) else {
+            continue;
+        };
+        let val_trimmed = val.trim().to_string();
+        if !val_trimmed.is_empty() {
+            return Some(val_trimmed);
         }
     }
     None

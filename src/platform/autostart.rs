@@ -61,7 +61,7 @@ fn autostart_desktop_path() -> Option<PathBuf> {
 
 #[cfg(not(target_os = "windows"))]
 fn is_linux_enabled() -> bool {
-    autostart_desktop_path().map_or(false, |p| p.is_file())
+    autostart_desktop_path().is_some_and(|p| p.is_file())
 }
 
 #[cfg(not(target_os = "windows"))]

@@ -210,6 +210,9 @@ fn upstream_config() -> Arc<ClientConfig> {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
+        // rustls 0.23.49 deprecates `builder()` / `ring::default_provider()` in
+        // favour of aws-lc-rs (which pulls CMake/C build toolchains).
+        #[allow(deprecated)]
         let mut cfg = ClientConfig::builder()
             .with_root_certificates(roots)
             .with_no_client_auth();
