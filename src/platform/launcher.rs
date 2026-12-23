@@ -367,7 +367,17 @@ mod tests {
         {
             let exe = temp.join("antigravity");
             let _ = std::fs::write(&exe, b"test");
-            assert_eq!(find_executable(&temp), Some(exe.clone()));
+            let found = find_executable(&temp);
+            if cfg!(target_os = "macos") {
+                // Default macOS APFS is case-insensitive (`Antigravity` matches `antigravity`).
+                assert!(found.as_ref().is_some_and(|p| {
+                    p.parent() == Some(temp.as_path())
+                        && p.file_name()
+                            .is_some_and(|n| n.eq_ignore_ascii_case("antigravity"))
+                }));
+            } else {
+                assert_eq!(found, Some(exe.clone()));
+            }
             let _ = std::fs::remove_file(exe);
         }
 

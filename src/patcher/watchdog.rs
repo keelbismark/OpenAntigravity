@@ -600,10 +600,11 @@ mod tests {
         // Stand-in for a Language Server an update reverted to the gated name.
         fs::write(&agy, b"header..ineligible..tail").unwrap();
 
-        // `binary_targets` finds it.
+        // `binary_targets` canonicalizes symlinks on Unix (macOS `/var` -> `/private/var`).
         let found = targets(&inst);
+        let expected = fs::canonicalize(&agy).unwrap_or_else(|_| agy.clone());
         assert!(
-            found.contains(&agy),
+            found.contains(&expected) || found.contains(&agy),
             "agy.exe must be a target: {:?}",
             found
         );
