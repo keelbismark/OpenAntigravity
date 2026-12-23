@@ -1,0 +1,34 @@
+{
+  "source": "https://antigravity.google/download",
+  "checked_at": "2026-12-23",
+  "current": {
+    "app": {
+      "version": "2.43.0"
+    },
+    "ide": {
+      "version": "2.10.0"
+    },
+    "vscode_extension": {
+      "id": "google.google-antigravity",
+      "version": "1.14.0",
+      "sources": ["openvsx", "marketplace"]
+    },
+    "cli": {
+      "windows_amd64": {
+        "version": "1.6.3"
+      },
+      "linux_amd64": {
+        "version": "1.6.3"
+      },
+      "linux_arm64": {
+        "version": "1.6.3"
+      },
+      "darwin_arm64": {
+        "version": "1.6.3"
+      },
+      "darwin_amd64": {
+        "version": "1.6.3"
+      }
+    }
+  }
+}

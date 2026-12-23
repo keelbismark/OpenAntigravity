@@ -1,0 +1,84 @@
+name: Upstream Antigravity Monitor
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  versions:
+    name: Check published Antigravity versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Self-test monitor script
+        run: |
+          python3 -m py_compile tests/verify_upstream_versions.py
+          python3 tests/verify_upstream_versions.py --self-test
+
+      - name: Compare published versions with pins
+        id: check
+        run: |
+          mkdir -p .ci
+          set +e
+          python3 tests/verify_upstream_versions.py --json-out .ci/upstream-versions-report.json
+          status=$?
+          set -e
+          echo "exit_code=${status}" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update issue on scheduled drift
+        if: github.event_name == 'schedule' && steps.check.outputs.exit_code != '0'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const reportPath = '.ci/upstream-versions-report.json';
+            if (!fs.existsSync(reportPath)) return;
+            const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+            if (!report.has_changes) return;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const label = 'upstream-update';
+            const marker = '<!-- oag-upstream-versions-monitor -->';
+            try {
+              await github.rest.issues.createLabel({
+                owner,
+                repo,
+                name: label,
+                color: 'fbca04',
+                description: 'Upstream Antigravity release drift detected',
+              });
+            } catch (err) {
+              if (err.status !== 422) core.info(err.message);
+            }
+            const changed = Array.isArray(report.changed) ? report.changed : [];
+            const title = 'Upstream Antigravity version update detected';
+            const body = [
+              marker,
+              '## Upstream Antigravity version drift detected',
+              '',
+              ...changed.map((line) => `- \`${String(line).replace(/`/g, "'")}\``),
+              '',
+              '### Next steps',
+              '1. Inspect the new Antigravity artifacts against `src/patcher/gopclntab` and `src/patcher/gates`.',
+              '2. Update `tests/upstream-versions.json` once verified.',
+            ].join('\n');
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            const existing = issues.find((i) => !i.pull_request && String(i.body || '').includes(marker));
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title, body });
+            } else {
+              await github.rest.issues.create({ owner, repo, title, body, labels: [label] });
+            }
