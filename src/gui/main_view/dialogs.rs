@@ -132,65 +132,7 @@ pub fn changelog_dialog(app: &mut App, ctx: &egui::Context) {
             egui::ScrollArea::vertical()
                 .max_height(230.0)
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if let Some(notes) = &rel.notes {
-                        for line in notes.lines() {
-                            let trimmed = line.trim();
-                            if let Some(content) = trimmed.strip_prefix("### ") {
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(content)
-                                        .size(12.5)
-                                        .strong()
-                                        .color(theme::TEXT),
-                                );
-                                ui.add_space(2.0);
-                            } else if let Some(content) = trimmed.strip_prefix("## ") {
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(content)
-                                        .size(13.5)
-                                        .strong()
-                                        .color(theme::TEXT),
-                                );
-                                ui.add_space(3.0);
-                            } else if let Some(content) = trimmed
-                                .strip_prefix("- ")
-                                .or_else(|| trimmed.strip_prefix("* "))
-                            {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(4.0);
-                                    ui.label(egui::RichText::new("–").size(12.0).color(theme::SUBTLE));
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(content)
-                                                .size(12.0)
-                                                .color(theme::MUTED),
-                                        )
-                                        .wrap(),
-                                    );
-                                });
-                            } else if trimmed.is_empty() {
-                                ui.add_space(4.0);
-                            } else {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(trimmed)
-                                            .size(12.0)
-                                            .color(theme::MUTED),
-                                    )
-                                    .wrap(),
-                                );
-                            }
-                        }
-                    } else {
-                        ui.label(
-                            egui::RichText::new("Описание изменений для этой версии отсутствует.")
-                                .size(12.0)
-                                .color(theme::SUBTLE),
-                        );
-                    }
-                });
+                .show(ui, |ui| render_release_notes(ui, rel.notes.as_deref()));
 
             ui.add_space(8.0);
             widgets::full_hairline(ui, theme::LINE);
@@ -231,5 +173,51 @@ pub fn changelog_dialog(app: &mut App, ctx: &egui::Context) {
     }
     if trigger_update {
         app.start_auto_update(&rel, ctx);
+    }
+}
+
+fn render_release_notes(ui: &mut egui::Ui, notes: Option<&str>) {
+    let Some(notes) = notes else {
+        ui.label(
+            egui::RichText::new("Описание изменений для этой версии отсутствует.")
+                .size(12.0)
+                .color(theme::SUBTLE),
+        );
+        return;
+    };
+    for line in notes.lines() {
+        let trimmed = line.trim();
+        if let Some(content) = trimmed.strip_prefix("### ") {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(content).size(12.5).strong().color(theme::TEXT));
+            ui.add_space(2.0);
+        } else if let Some(content) = trimmed.strip_prefix("## ") {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(content).size(13.5).strong().color(theme::TEXT));
+            ui.add_space(3.0);
+        } else if let Some(content) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new("–").size(12.0).color(theme::SUBTLE));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(content).size(12.0).color(theme::MUTED),
+                    )
+                    .wrap(),
+                );
+            });
+        } else if trimmed.is_empty() {
+            ui.add_space(4.0);
+        } else {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(trimmed).size(12.0).color(theme::MUTED),
+                )
+                .wrap(),
+            );
+        }
     }
 }

@@ -120,18 +120,7 @@ impl Kind {
             // for this is how hybrid laptops flicker.
             setup.power_preference = wgpu::PowerPreference::LowPower;
             if self == Kind::Warp {
-                setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
-                    adapters
-                        .iter()
-                        .find(|a| {
-                            a.get_info().device_type == wgpu::DeviceType::Cpu
-                                && surface.is_none_or(|s| a.is_surface_supported(s))
-                        })
-                        .cloned()
-                        .ok_or_else(|| {
-                            "программный адаптер DirectX 12 (WARP) не найден".to_string()
-                        })
-                }));
+                setup.native_adapter_selector = Some(std::sync::Arc::new(select_warp_adapter));
             }
             if dev_break(self) == Some("err") {
                 setup.instance_descriptor.backends = wgpu::Backends::empty();
@@ -332,6 +321,21 @@ fn relaunch_with(kind: Kind) -> bool {
         .env(ENV, kind.name())
         .spawn()
         .is_ok()
+}
+
+#[cfg(target_os = "windows")]
+fn select_warp_adapter(
+    adapters: &[wgpu::Adapter],
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, String> {
+    adapters
+        .iter()
+        .find(|a| {
+            a.get_info().device_type == wgpu::DeviceType::Cpu
+                && surface.is_none_or(|s| a.is_surface_supported(s))
+        })
+        .cloned()
+        .ok_or_else(|| "программный адаптер DirectX 12 (WARP) не найден".to_string())
 }
 
 #[cfg(test)]

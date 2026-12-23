@@ -25,65 +25,13 @@ pub(in crate::gui::main_view) fn components_section(app: &mut App, ui: &mut egui
 
             if let Some(st) = &app.status {
                 for (idx, row) in st.installs.iter().enumerate() {
-                    if idx > 0 {
-                        widgets::full_hairline(ui, theme::ROW_LINE);
-                        ui.add_space(4.0);
-                    }
-                    ui.horizontal(|ui| {
-                        let has_path = row.path.is_some();
-                        widgets::pulsing_dot(
-                            ui,
-                            if has_path { theme::OK } else { theme::SUBTLE },
-                            has_path,
-                        );
-                        let reserved_w = if has_path { 72.0 } else { 42.0 };
-                        let text_w = (ui.available_width() - reserved_w).max(120.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(text_w, 0.0),
-                            egui::Layout::top_down(egui::Align::LEFT),
-                            |ui| {
-                                ui.set_max_width(text_w);
-                                ui.label(
-                                    egui::RichText::new(row.label)
-                                        .size(12.5)
-                                        .color(theme::TEXT),
-                                );
-                                let path_str = match &row.path {
-                                    Some(p) => mask_path(&p.display().to_string()),
-                                    None => "Не обнаружено".to_string(),
-                                };
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(path_str)
-                                            .size(10.5)
-                                            .monospace()
-                                            .color(if has_path {
-                                                theme::MUTED
-                                            } else {
-                                                theme::SUBTLE
-                                            }),
-                                    )
-                                    .truncate(),
-                                );
-                            },
-                        );
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            if widgets::icon_btn(ui, Icon::Folder, "Указать путь вручную", true)
-                                .clicked()
-                            {
-                                app.path_dialog = Some(String::new());
-                            }
-                            if let Some(p) = &row.path {
-                                if widgets::icon_btn(ui, Icon::Play, "Запустить", true).clicked() {
-                                    let res = crate::platform::launcher::launch_install(p);
-                                    app.shortcut_status = Some((std::time::Instant::now(), res));
-                                }
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
+                    render_install_row(
+                        &mut app.path_dialog,
+                        &mut app.shortcut_status,
+                        ui,
+                        idx,
+                        row,
+                    );
                 }
             }
 
@@ -145,51 +93,14 @@ pub(in crate::gui::main_view) fn system_section(app: &mut App, ui: &mut egui::Ui
                     app.autostart_enabled,
                     app.autostart_as_admin,
                 )
-                .map(|_| {
-                    if app.autostart_enabled {
-                        if app.autostart_as_admin {
-                            "Автозапуск от администратора включён".to_string()
-                        } else {
-                            "Автозапуск включён".to_string()
-                        }
-                    } else {
-                        "Автозапуск выключен".to_string()
-                    }
-                });
+                .map(|_| autostart_status_label(app.autostart_enabled, app.autostart_as_admin));
                 app.autostart_enabled = crate::platform::autostart::is_enabled();
                 app.autostart_as_admin = crate::platform::autostart::is_admin_enabled();
                 app.shortcut_status = Some((std::time::Instant::now(), res));
             }
 
             if app.autostart_enabled {
-                ui.add_space(3.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    let mut as_admin = app.autostart_as_admin;
-                    let chk = ui.checkbox(
-                        &mut as_admin,
-                        egui::RichText::new("От имени администратора (без UAC)")
-                            .size(11.5)
-                            .color(theme::MUTED),
-                    );
-                    if chk.changed() {
-                        let res = crate::platform::autostart::set_enabled_with_admin(true, as_admin)
-                            .map(|_| {
-                                if as_admin {
-                                    "Автозапуск от администратора включён".to_string()
-                                } else {
-                                    "Автозапуск в обычном режиме включён".to_string()
-                                }
-                            });
-                        app.autostart_enabled = crate::platform::autostart::is_enabled();
-                        app.autostart_as_admin = crate::platform::autostart::is_admin_enabled();
-                        app.shortcut_status = Some((std::time::Instant::now(), res));
-
-                        let mut s = crate::settings::Settings::load();
-                        s.autostart_as_admin = app.autostart_as_admin;
-                        s.save();
-                    }
-                });
+                render_autostart_admin_toggle(app, ui);
             }
 
             ui.add_space(6.0);
@@ -208,18 +119,7 @@ pub(in crate::gui::main_view) fn system_section(app: &mut App, ui: &mut egui::Ui
                     egui::ComboBox::from_id_salt("auto_launch_combo")
                         .selected_text(current.label())
                         .show_ui(ui, |ui| {
-                            for target in crate::platform::launcher::AutoLaunchTarget::all() {
-                                if ui
-                                    .selectable_value(
-                                        &mut app.auto_launch_target,
-                                        *target,
-                                        target.label(),
-                                    )
-                                    .clicked()
-                                {
-                                    changed = true;
-                                }
-                            }
+                            changed = render_auto_launch_options(ui, &mut app.auto_launch_target);
                         });
                     if changed {
                         let mut s = crate::settings::Settings::load();
@@ -271,4 +171,109 @@ pub(in crate::gui::main_view) fn system_section(app: &mut App, ui: &mut egui::Ui
                 }
             }
         });
+}
+
+fn render_install_row(
+    path_dialog: &mut Option<String>,
+    shortcut_status: &mut Option<crate::gui::ShortcutStatus>,
+    ui: &mut egui::Ui,
+    idx: usize,
+    row: &crate::ops::InstallRow,
+) {
+    if idx > 0 {
+        widgets::full_hairline(ui, theme::ROW_LINE);
+        ui.add_space(4.0);
+    }
+    ui.horizontal(|ui| {
+        let has_path = row.path.is_some();
+        widgets::pulsing_dot(ui, if has_path { theme::OK } else { theme::SUBTLE }, has_path);
+        let reserved_w = if has_path { 72.0 } else { 42.0 };
+        let text_w = (ui.available_width() - reserved_w).max(120.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(text_w, 0.0),
+            egui::Layout::top_down(egui::Align::LEFT),
+            |ui| {
+                ui.set_max_width(text_w);
+                ui.label(egui::RichText::new(row.label).size(12.5).color(theme::TEXT));
+                let path_str = match &row.path {
+                    Some(p) => mask_path(&p.display().to_string()),
+                    None => "Не обнаружено".to_string(),
+                };
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(path_str)
+                            .size(10.5)
+                            .monospace()
+                            .color(if has_path { theme::MUTED } else { theme::SUBTLE }),
+                    )
+                    .truncate(),
+                );
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if widgets::icon_btn(ui, Icon::Folder, "Указать путь вручную", true).clicked() {
+                *path_dialog = Some(String::new());
+            }
+            if let Some(p) = &row.path {
+                if widgets::icon_btn(ui, Icon::Play, "Запустить", true).clicked() {
+                    let res = crate::platform::launcher::launch_install(p);
+                    *shortcut_status = Some((std::time::Instant::now(), res));
+                }
+            }
+        });
+    });
+    ui.add_space(4.0);
+}
+
+fn autostart_status_label(enabled: bool, as_admin: bool) -> String {
+    match (enabled, as_admin) {
+        (true, true) => "Автозапуск от администратора включён".to_string(),
+        (true, false) => "Автозапуск включён".to_string(),
+        (false, _) => "Автозапуск выключен".to_string(),
+    }
+}
+
+fn render_autostart_admin_toggle(app: &mut App, ui: &mut egui::Ui) {
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        let mut as_admin = app.autostart_as_admin;
+        let chk = ui.checkbox(
+            &mut as_admin,
+            egui::RichText::new("От имени администратора (без UAC)")
+                .size(11.5)
+                .color(theme::MUTED),
+        );
+        if !chk.changed() {
+            return;
+        }
+        let res = crate::platform::autostart::set_enabled_with_admin(true, as_admin).map(|_| {
+            if as_admin {
+                "Автозапуск от администратора включён".to_string()
+            } else {
+                "Автозапуск в обычном режиме включён".to_string()
+            }
+        });
+        app.autostart_enabled = crate::platform::autostart::is_enabled();
+        app.autostart_as_admin = crate::platform::autostart::is_admin_enabled();
+        app.shortcut_status = Some((std::time::Instant::now(), res));
+
+        let mut s = crate::settings::Settings::load();
+        s.autostart_as_admin = app.autostart_as_admin;
+        s.save();
+    });
+}
+
+fn render_auto_launch_options(
+    ui: &mut egui::Ui,
+    current: &mut crate::platform::launcher::AutoLaunchTarget,
+) -> bool {
+    let mut changed = false;
+    for target in crate::platform::launcher::AutoLaunchTarget::all() {
+        if ui.selectable_value(current, *target, target.label()).clicked() {
+            changed = true;
+        }
+    }
+    changed
 }

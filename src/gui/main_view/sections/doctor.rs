@@ -53,7 +53,8 @@ pub(in crate::gui::main_view) fn doctor_section(app: &mut App, ui: &mut egui::Ui
                     .map(|(r, _)| r.is_ok())
                     .unwrap_or(false);
 
-            let items: [(&str, String, String, egui::Color32, bool); 4] = [
+            type HopRow<'a> = (&'a str, String, String, egui::Color32, bool);
+            let items: [HopRow<'_>; 4] = [
                 (
                     "Редактор Antigravity",
                     if ide_found {
@@ -134,28 +135,7 @@ pub(in crate::gui::main_view) fn doctor_section(app: &mut App, ui: &mut egui::Ui
 
             let mut dot_centers = Vec::with_capacity(items.len());
             for (name, sub, val, col, active) in &items {
-                ui.horizontal(|ui| {
-                    let (dot_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                    let c = dot_rect.center();
-                    dot_centers.push((c, *col, *active));
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(*name).size(12.5).color(theme::TEXT));
-                        if !sub.is_empty() {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(sub).size(11.0).color(theme::SUBTLE),
-                                )
-                                .truncate(),
-                            );
-                        }
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new(val).size(11.0).monospace().color(*col));
-                    });
-                });
-                ui.add_space(8.0);
+                render_hop_row(ui, name, sub, val, *col, *active, &mut dot_centers);
             }
 
             if dot_centers.len() >= 2 {
@@ -206,36 +186,11 @@ pub(in crate::gui::main_view) fn doctor_section(app: &mut App, ui: &mut egui::Ui
             .filter_map(|it| it.fix.map(|f| (it, f)))
             .collect();
         if !fixes.is_empty() {
-            widgets::full_hairline(ui, theme::LINE);
-            egui::Frame::new()
-                .fill(theme::WARN.gamma_multiply(0.05))
-                .inner_margin(egui::Margin::symmetric(18, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    for (item, fix_action) in fixes {
-                        ui.horizontal(|ui| {
-                            widgets::pulsing_dot(ui, theme::WARN, true);
-                            ui.add_space(4.0);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(format!("{}: {}", item.name, item.summary))
-                                        .size(11.5)
-                                        .color(theme::WARN),
-                                )
-                                .truncate(),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if widgets::btn(ui, Some(Icon::Bolt), fix_action.label(), 11.0, None)
-                                    .clicked()
-                                    && !busy
-                                {
-                                    fix_to_run = Some(fix_action);
-                                }
-                            });
-                        });
-                    }
-                });
+            if let Some(action) = render_fixes_banner(ui, &fixes, busy) {
+                fix_to_run = Some(action);
+            }
         }
+        render_diag_advice_rows(ui, report);
     }
 
     widgets::full_hairline(ui, theme::ROW_LINE);
@@ -246,30 +201,23 @@ pub(in crate::gui::main_view) fn doctor_section(app: &mut App, ui: &mut egui::Ui
             ui.horizontal(|ui| {
                 widgets::section_header(ui, "Инструменты");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    #[cfg(windows)]
-                    {
-                        let nat_resp =
-                            widgets::btn(ui, Some(Icon::Bolt), "Перезапуск WinNAT", 11.0, None)
-                                .on_hover_text(
-                                    "Перезапустить службу WinNAT для освобождения портов",
-                                );
-                        if !busy && nat_resp.clicked() {
-                            fix_to_run = Some(crate::diag::AutoFixAction::RestartWinNat);
-                        }
+                    if let Some(action) = render_doctor_tool_buttons(ui, busy) {
+                        fix_to_run = Some(action);
                     }
-                    let dns_resp = widgets::btn(
-                        ui,
-                        Some(Icon::Refresh { spin: false }),
-                        "Сброс DNS-кэша",
-                        11.0,
-                        None,
-                    )
-                    .on_hover_text("Очистить системный кэш DNS");
-                    if !busy && dns_resp.clicked() {
-                        fix_to_run = Some(crate::diag::AutoFixAction::FlushDns);
+                    let live_label = if app.live_check_running {
+                        "Проверка…"
+                    } else {
+                        "Тест agy models"
+                    };
+                    if widgets::btn(ui, Some(Icon::Play), live_label, 11.0, None).clicked()
+                        && !busy
+                        && !app.live_check_running
+                    {
+                        app.start_live_check(ui.ctx());
                     }
                 });
             });
+            render_live_check_status(ui, app);
         });
 
     if let Some(action) = fix_to_run {
@@ -385,93 +333,18 @@ pub(in crate::gui::main_view) fn activity_inspector_section(app: &mut App, ui: &
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let time_str = if let Some(ago) = ev.ago_secs {
-                            if ago < 60 {
-                                format!("{ago} с назад")
-                            } else {
-                                format!("{} мин назад", ago / 60)
-                            }
-                        } else {
-                            ev.time_hms.clone()
-                        };
-                        ui.label(
-                            egui::RichText::new(time_str).size(11.0).color(if is_problem {
-                                theme::BAD
-                            } else {
-                                theme::MUTED
-                            }),
-                        );
+                        render_turn_time(ui, ev.ago_secs, &ev.time_hms, is_problem);
                     });
                 });
 
                 if is_problem {
-                    let hit = ui.interact(
-                        row_resp.response.rect,
-                        ui.id().with(("turn_row", idx)),
-                        egui::Sense::click(),
-                    );
-                    if hit.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if hit.clicked() {
-                        app.expanded_turn_idx = if is_expanded { None } else { Some(idx) };
-                    }
+                    handle_turn_row_click(app, ui, row_resp.response.rect, idx, is_expanded);
                 }
 
                 if is_expanded {
-                    ui.add_space(6.0);
-                    egui::Frame::new()
-                        .fill(theme::SUNKEN)
-                        .inner_margin(egui::Margin::symmetric(10, 7))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let reason = ev
-                                .detail
-                                .as_deref()
-                                .unwrap_or("Детали ответа не найдены в журнале Language Server.");
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(reason)
-                                        .size(10.5)
-                                        .monospace()
-                                        .color(theme::MUTED),
-                                )
-                                .wrap(),
-                            );
-                            if ev.verify_url.is_some() || profiles.len() > 1 {
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    if let Some(url) = &ev.verify_url {
-                                        if widgets::flat_btn(
-                                            ui,
-                                            None,
-                                            "Открыть проверку Google",
-                                            11.0,
-                                        )
-                                        .clicked()
-                                        {
-                                            crate::utils::open_url_as_user(url);
-                                        }
-                                    }
-                                    if profiles.len() > 1 {
-                                        if widgets::flat_btn(
-                                            ui,
-                                            None,
-                                            "Следующий профиль",
-                                            11.0,
-                                        )
-                                        .clicked()
-                                        {
-                                            let cur = profiles
-                                                .iter()
-                                                .position(|p| p.address.trim() == current_addr)
-                                                .unwrap_or(0);
-                                            switch_next_profile = Some((cur + 1) % profiles.len());
-                                        }
-                                    }
-                                });
-                            }
-                        });
+                    if let Some(next_idx) = render_turn_detail(ui, ev, &profiles, &current_addr) {
+                        switch_next_profile = Some(next_idx);
+                    }
                 }
             });
     }
@@ -482,4 +355,240 @@ pub(in crate::gui::main_view) fn activity_inspector_section(app: &mut App, ui: &
         }
         app.worker.send(Cmd::SelectProxyProfile(next_idx));
     }
+}
+
+fn render_hop_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    sub: &str,
+    val: &str,
+    col: egui::Color32,
+    active: bool,
+    dot_centers: &mut Vec<(egui::Pos2, egui::Color32, bool)>,
+) {
+    ui.horizontal(|ui| {
+        let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        dot_centers.push((dot_rect.center(), col, active));
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new(name).size(12.5).color(theme::TEXT));
+            if !sub.is_empty() {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(sub).size(11.0).color(theme::SUBTLE))
+                        .truncate(),
+                );
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(val).size(11.0).monospace().color(col));
+        });
+    });
+    ui.add_space(8.0);
+}
+
+fn render_fix_row(
+    ui: &mut egui::Ui,
+    item: &crate::diag::DiagItem,
+    fix_action: crate::diag::AutoFixAction,
+    busy: bool,
+) -> bool {
+    let mut run = false;
+    ui.horizontal(|ui| {
+        widgets::pulsing_dot(ui, theme::WARN, true);
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("{}: {}", item.name, item.summary))
+                    .size(11.5)
+                    .color(theme::WARN),
+            )
+            .truncate(),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::btn(ui, Some(Icon::Bolt), fix_action.label(), 11.0, None).clicked()
+                && !busy
+            {
+                run = true;
+            }
+        });
+    });
+    run
+}
+
+fn render_doctor_tool_buttons(ui: &mut egui::Ui, busy: bool) -> Option<crate::diag::AutoFixAction> {
+    let mut fix = None;
+    #[cfg(windows)]
+    {
+        let nat_resp = widgets::btn(ui, Some(Icon::Bolt), "Перезапуск WinNAT", 11.0, None)
+            .on_hover_text("Перезапустить службу WinNAT для освобождения портов");
+        if !busy && nat_resp.clicked() {
+            fix = Some(crate::diag::AutoFixAction::RestartWinNat);
+        }
+    }
+    let dns_resp = widgets::btn(
+        ui,
+        Some(Icon::Refresh { spin: false }),
+        "Сброс DNS-кэша",
+        11.0,
+        None,
+    )
+    .on_hover_text("Очистить системный кэш DNS");
+    if !busy && dns_resp.clicked() {
+        fix = Some(crate::diag::AutoFixAction::FlushDns);
+    }
+    fix
+}
+
+fn render_turn_time(ui: &mut egui::Ui, ago_secs: Option<u64>, time_hms: &str, is_problem: bool) {
+    let time_str = match ago_secs {
+        Some(ago) if ago < 60 => format!("{ago} с назад"),
+        Some(ago) => format!("{} мин назад", ago / 60),
+        None => time_hms.to_string(),
+    };
+    let color = if is_problem { theme::BAD } else { theme::MUTED };
+    ui.label(egui::RichText::new(time_str).size(11.0).color(color));
+}
+
+fn render_fixes_banner(
+    ui: &mut egui::Ui,
+    fixes: &[(&crate::diag::DiagItem, crate::diag::AutoFixAction)],
+    busy: bool,
+) -> Option<crate::diag::AutoFixAction> {
+    let mut fix_to_run = None;
+    widgets::full_hairline(ui, theme::LINE);
+    egui::Frame::new()
+        .fill(theme::WARN.gamma_multiply(0.05))
+        .inner_margin(egui::Margin::symmetric(18, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (item, fix_action) in fixes {
+                if render_fix_row(ui, item, *fix_action, busy) {
+                    fix_to_run = Some(*fix_action);
+                }
+            }
+        });
+    fix_to_run
+}
+
+fn handle_turn_row_click(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    idx: usize,
+    is_expanded: bool,
+) {
+    let hit = ui.interact(rect, ui.id().with(("turn_row", idx)), egui::Sense::click());
+    if hit.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if hit.clicked() {
+        app.expanded_turn_idx = if is_expanded { None } else { Some(idx) };
+    }
+}
+
+fn render_turn_detail(
+    ui: &mut egui::Ui,
+    ev: &crate::core::ls_log::ModelTurnEvent,
+    profiles: &[crate::settings::ProxyProfile],
+    current_addr: &str,
+) -> Option<usize> {
+    let mut switch_next_profile = None;
+    ui.add_space(6.0);
+    egui::Frame::new()
+        .fill(theme::SUNKEN)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let reason = ev
+                .detail
+                .as_deref()
+                .unwrap_or("Детали ответа не найдены в журнале Language Server.");
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(reason)
+                        .size(10.5)
+                        .monospace()
+                        .color(theme::MUTED),
+                )
+                .wrap(),
+            );
+            if ev.verify_url.is_none() && profiles.len() <= 1 {
+                return;
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if let Some(url) = &ev.verify_url {
+                    if widgets::flat_btn(ui, None, "Открыть проверку Google", 11.0).clicked() {
+                        crate::utils::open_url_as_user(url);
+                    }
+                }
+                if profiles.len() > 1
+                    && widgets::flat_btn(ui, None, "Следующий профиль", 11.0).clicked()
+                {
+                    let cur = profiles
+                        .iter()
+                        .position(|p| p.address.trim() == current_addr)
+                        .unwrap_or(0);
+                    switch_next_profile = Some((cur + 1) % profiles.len());
+                }
+            });
+        });
+    switch_next_profile
+}
+
+fn render_diag_advice_rows(ui: &mut egui::Ui, report: &crate::diag::DiagReport) {
+    let warnings: Vec<&crate::diag::DiagItem> = report
+        .items
+        .iter()
+        .filter(|it| !it.status.is_ok())
+        .collect();
+    if warnings.is_empty() {
+        return;
+    }
+    widgets::full_hairline(ui, theme::ROW_LINE);
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(18, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for item in warnings {
+                let (code, zone, advice) = crate::platform::diag_codes::classify(&item.name);
+                let col = if item.status == crate::diag::DiagStatus::Fail {
+                    theme::BAD
+                } else {
+                    theme::WARN
+                };
+                let headline = format!("[{}/{code}] {}: {}", zone.as_str(), item.name, item.summary);
+                ui.add(egui::Label::new(egui::RichText::new(headline).size(11.0).color(col)).wrap());
+                if let Some(tip) = advice {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("Совет: {tip}"))
+                                .size(10.5)
+                                .color(theme::SUBTLE),
+                        )
+                        .wrap(),
+                    );
+                }
+            }
+        });
+}
+
+fn render_live_check_status(ui: &mut egui::Ui, app: &App) {
+    let Some(report) = &app.live_check_result else {
+        return;
+    };
+    let (prefix, col) = if report.ok {
+        ("agy models OK", theme::OK)
+    } else {
+        ("agy models FAIL", theme::BAD)
+    };
+    ui.add_space(5.0);
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(format!("{prefix}: {}", report.detail))
+                .size(11.0)
+                .color(col),
+        )
+        .wrap(),
+    );
 }

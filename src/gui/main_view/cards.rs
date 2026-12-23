@@ -92,39 +92,21 @@ pub(super) fn hero_status_card(app: &mut App, ui: &mut egui::Ui) {
                 );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(action) = h.action {
-                        if widgets::beveled_cta(
-                            ui,
-                            action.label(),
-                            true,
-                            egui::vec2(108.0, 32.0),
-                            !busy,
-                        )
+                    let (label, primary) = match h.action {
+                        Some(action) => (action.label(), true),
+                        None if is_active => ("Отключить", false),
+                        None => ("Активировать", true),
+                    };
+                    if !widgets::beveled_cta(ui, label, primary, egui::vec2(108.0, 32.0), !busy)
                         .clicked()
-                        {
-                            pressed_action = Some(action);
-                        }
-                    } else if is_active {
-                        if widgets::beveled_cta(
-                            ui,
-                            "Отключить",
-                            false,
-                            egui::vec2(108.0, 32.0),
-                            !busy,
-                        )
-                        .clicked()
-                        {
-                            flip_off = true;
-                        }
-                    } else if widgets::beveled_cta(
-                        ui,
-                        "Активировать",
-                        true,
-                        egui::vec2(108.0, 32.0),
-                        !busy,
-                    )
-                    .clicked()
                     {
+                        return;
+                    }
+                    if let Some(action) = h.action {
+                        pressed_action = Some(action);
+                    } else if is_active {
+                        flip_off = true;
+                    } else {
                         pressed_action = Some(Action::EnableAll);
                     }
                 });
@@ -277,28 +259,38 @@ pub(super) fn quick_proxy_card(app: &mut App, ui: &mut egui::Ui) {
             });
 
             if !profiles.is_empty() {
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                    let mut select_idx: Option<usize> = None;
-                    for (idx, prof) in profiles.iter().enumerate() {
-                        let is_selected = proxy_addr == prof.address.trim();
-                        if widgets::profile_pill(ui, &prof.name, is_selected, !busy)
-                            .on_hover_text(&prof.address)
-                            .clicked()
-                        {
-                            select_idx = Some(idx);
-                        }
-                    }
-                    if let Some(i) = select_idx {
-                        if let Some(p) = profiles.get(i) {
-                            app.own_proxy_input = p.address.clone();
-                        }
-                        app.worker.send(Cmd::SelectProxyProfile(i));
-                    }
-                });
+                render_profile_pills(app, ui, &profiles, &proxy_addr, busy);
             }
         });
 
     widgets::full_hairline(ui, theme::LINE);
+}
+
+fn render_profile_pills(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    profiles: &[crate::settings::ProxyProfile],
+    proxy_addr: &str,
+    busy: bool,
+) {
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+        let mut select_idx: Option<usize> = None;
+        for (idx, prof) in profiles.iter().enumerate() {
+            let is_selected = proxy_addr == prof.address.trim();
+            if widgets::profile_pill(ui, &prof.name, is_selected, !busy)
+                .on_hover_text(&prof.address)
+                .clicked()
+            {
+                select_idx = Some(idx);
+            }
+        }
+        if let Some(i) = select_idx {
+            if let Some(p) = profiles.get(i) {
+                app.own_proxy_input = p.address.clone();
+            }
+            app.worker.send(Cmd::SelectProxyProfile(i));
+        }
+    });
 }

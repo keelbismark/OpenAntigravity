@@ -966,25 +966,7 @@ mod tests {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0));
             let draw = |ui: &mut egui::Ui, current: &mut i32, nav_rect: &mut egui::Rect| {
                 let frame = egui::Frame::new().inner_margin(16);
-                frame.show(ui, |ui| {
-                    let available = ui.available_width();
-                    let header = ui.scope(|ui| {
-                        identity_header(ui, "v1.7.1", "Установленная", "Режим приложения");
-                    }).response.rect;
-                    assert!(header.height() <= 30.0, "app identity must stay a compact toolbar");
-                    ui.add_space(10.0);
-                    *nav_rect = ui
-                        .scope(|ui| {
-                            navigation_tabs(ui, current, &options);
-                        })
-                        .response
-                        .rect;
-                    assert!(
-                        ui.min_rect().width() <= available + 1.0,
-                        "header or tabs overflow at {width}: {:?}",
-                        ui.min_rect(),
-                    );
-                });
+                frame.show(ui, |ui| check_header_and_tabs_width(ui, width, current, &options, nav_rect));
             };
             ctx.run_ui(
                 egui::RawInput {
@@ -1070,6 +1052,35 @@ mod tests {
         assert!(
             mesh.vertices.iter().all(|v| v.color.a() <= mesh.vertices[0].color.a()),
             "alpha must decay monotonically from center"
+        );
+    }
+
+    fn check_header_and_tabs_width(
+        ui: &mut egui::Ui,
+        width: f32,
+        current: &mut i32,
+        options: &[(i32, &str)],
+        nav_rect: &mut egui::Rect,
+    ) {
+        let available = ui.available_width();
+        let header = ui
+            .scope(|ui| {
+                identity_header(ui, "v1.7.1", "Установленная", "Режим приложения");
+            })
+            .response
+            .rect;
+        assert!(header.height() <= 30.0, "app identity must stay a compact toolbar");
+        ui.add_space(10.0);
+        *nav_rect = ui
+            .scope(|ui| {
+                navigation_tabs(ui, current, options);
+            })
+            .response
+            .rect;
+        assert!(
+            ui.min_rect().width() <= available + 1.0,
+            "header or tabs overflow at {width}: {:?}",
+            ui.min_rect(),
         );
     }
 }

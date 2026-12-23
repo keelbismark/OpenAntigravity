@@ -94,7 +94,7 @@ pub struct App {
     /// Set instead when there was nowhere to write it and the text went to the
     /// clipboard alone.
     report_clipboard_at: Option<std::time::Instant>,
-    shortcut_status: Option<(std::time::Instant, Result<String, String>)>,
+    shortcut_status: Option<ShortcutStatus>,
     diag_tx: std::sync::mpsc::Sender<crate::diag::DiagReport>,
     diag_rx: Receiver<crate::diag::DiagReport>,
     diag_running: bool,
@@ -140,8 +140,8 @@ pub struct App {
     /// One-shot flag to focus the log search input after Ctrl+F.
     pub focus_log_search: bool,
     /// Background batch test for all saved proxy profiles.
-    profile_test_tx: std::sync::mpsc::Sender<(String, Result<u64, String>, bool)>,
-    profile_test_rx: Receiver<(String, Result<u64, String>, bool)>,
+    profile_test_tx: std::sync::mpsc::Sender<ProfileTestUpdate>,
+    profile_test_rx: Receiver<ProfileTestUpdate>,
     pub profile_tests_running: bool,
     pub profile_test_results: std::collections::BTreeMap<String, Result<u64, String>>,
     /// Tracks last winning upstream in Multi-Proxy Racing to alert on failover.
@@ -161,6 +161,17 @@ pub struct App {
     pub log_filter: log_view::Filter,
     /// Whether the "What's new" changelog modal is open.
     pub show_changelog_modal: bool,
+    /// Optional Antigravity region-400 egress rotation command buffer.
+    pub rotate_cmd_input: String,
+    pub rotate_cmd_saved_at: Option<std::time::Instant>,
+    live_check_tx: std::sync::mpsc::Sender<crate::core::live_check::LiveCheckReport>,
+    live_check_rx: Receiver<crate::core::live_check::LiveCheckReport>,
+    pub live_check_running: bool,
+    pub live_check_result: Option<crate::core::live_check::LiveCheckReport>,
+    wsl_proxy_tx: std::sync::mpsc::Sender<Result<String, String>>,
+    wsl_proxy_rx: Receiver<Result<String, String>>,
+    pub wsl_proxy_running: bool,
+    pub wsl_proxy_result: Option<Result<String, String>>,
     frames: u8,
 }
 
@@ -176,6 +187,8 @@ impl App {
         let (diag_tx, diag_rx) = channel();
         let (proxy_test_tx, proxy_test_rx) = channel();
         let (profile_test_tx, profile_test_rx) = channel();
+        let (live_check_tx, live_check_rx) = channel();
+        let (wsl_proxy_tx, wsl_proxy_rx) = channel();
 
         // The worker wakes the UI itself: egui sleeps until something asks it to
         // repaint, so an event that only lands in a channel is an event the user
@@ -275,6 +288,16 @@ impl App {
             logs_copied_at: None,
             log_filter: log_view::Filter::default(),
             show_changelog_modal: false,
+            rotate_cmd_input: settings.relay_rotate_cmd.clone(),
+            rotate_cmd_saved_at: None,
+            live_check_tx,
+            live_check_rx,
+            live_check_running: false,
+            live_check_result: None,
+            wsl_proxy_tx,
+            wsl_proxy_rx,
+            wsl_proxy_running: false,
+            wsl_proxy_result: None,
             frames: 0,
         }
     }
@@ -297,6 +320,47 @@ impl App {
             .name("update-manual".to_string())
             .spawn(move || {
                 let _ = tx.send(update::manual_check());
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    pub fn start_live_check(&mut self, ctx: &egui::Context) {
+        if self.live_check_running {
+            return;
+        }
+        self.live_check_running = true;
+        let tx = self.live_check_tx.clone();
+        let ctx = ctx.clone();
+        let proxy_url = crate::proxy::proxy_url();
+        std::thread::Builder::new()
+            .name("gui-live-check".to_string())
+            .spawn(move || {
+                let report = crate::core::live_check::probe_agy_models(&proxy_url);
+                let _ = tx.send(report);
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    pub fn start_wsl_proxy_action(&mut self, ctx: &egui::Context, action: &'static str) {
+        if self.wsl_proxy_running {
+            return;
+        }
+        self.wsl_proxy_running = true;
+        let tx = self.wsl_proxy_tx.clone();
+        let ctx = ctx.clone();
+        let proxy_url = crate::proxy::proxy_url();
+        std::thread::Builder::new()
+            .name("gui-wsl-proxy".to_string())
+            .spawn(move || {
+                let outcome = crate::platform::wsl_proxy::run_action(action, &proxy_url).map(|rows| {
+                    rows.into_iter()
+                        .map(|(d, m)| format!("{d}: {m}"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                });
+                let _ = tx.send(outcome);
                 ctx.request_repaint();
             })
             .ok();
@@ -343,47 +407,7 @@ impl App {
         let ctx = ctx.clone();
         std::thread::Builder::new()
             .name("profile-tests".to_string())
-            .spawn(move || {
-                let total = addrs.len();
-                let mut done = 0usize;
-                for chunk in addrs.chunks(4) {
-                    std::thread::scope(|s| {
-                        let handles: Vec<_> = chunk
-                            .iter()
-                            .map(|addr| {
-                                let a = addr.clone();
-                                s.spawn(move || {
-                                    let t0 = std::time::Instant::now();
-                                    let res = crate::upstream::parse_multiple(&a).and_then(|list| {
-                                        let Some(up) = list.first() else {
-                                            return Err("пустой адрес".to_string());
-                                        };
-                                        let _sock = crate::upstream::open(
-                                            up,
-                                            "daily-cloudcode-pa.googleapis.com",
-                                            443,
-                                            std::time::Duration::from_secs(4),
-                                        )?;
-                                        Ok(t0.elapsed().as_millis() as u64)
-                                    });
-                                    (a, res)
-                                })
-                            })
-                            .collect();
-                        for h in handles {
-                            done += 1;
-                            if let Ok((a, res)) = h.join() {
-                                let _ = tx.send((a, res, done >= total));
-                                ctx.request_repaint();
-                            }
-                        }
-                    });
-                }
-                if done == 0 {
-                    let _ = tx.send((String::new(), Err("нет адресов".to_string()), true));
-                    ctx.request_repaint();
-                }
-            })
+            .spawn(move || run_profile_batch(addrs, tx, ctx))
             .ok();
     }
 
@@ -401,25 +425,25 @@ impl App {
             return;
         }
         let winner_name = winner.display();
-        if let Some(prev) = &self.last_winning_upstream {
-            if prev != &winner_name {
-                let prev_failed = ranked.iter().any(|u| {
-                    u.display() == *prev
+        let prev_failed = self.last_winning_upstream.as_deref().is_some_and(|prev| {
+            prev != winner_name
+                && ranked.iter().any(|u| {
+                    u.display() == prev
                         && crate::upstream::get_upstream_score(u).is_some_and(|s| s.err.is_some())
-                });
-                if prev_failed {
-                    let msg = format!(
-                        "Узел {prev} недоступен — трафик переключён на {winner_name}"
-                    );
-                    if self.log.len() >= LOG_LIMIT {
-                        self.log.remove(0);
-                    }
-                    self.log.push((Level::Warn, msg.clone()));
-                    self.failover_notice = Some((std::time::Instant::now(), msg.clone()));
-                    if self.tray_hidden {
-                        crate::platform::notify::send("Open Antigravity", &msg);
-                    }
-                }
+                })
+        });
+        if prev_failed {
+            let msg = format!(
+                "Узел {prev} недоступен — трафик переключён на {winner_name}",
+                prev = self.last_winning_upstream.as_deref().unwrap_or("")
+            );
+            if self.log.len() >= LOG_LIMIT {
+                self.log.remove(0);
+            }
+            self.log.push((Level::Warn, msg.clone()));
+            self.failover_notice = Some((std::time::Instant::now(), msg.clone()));
+            if self.tray_hidden {
+                crate::platform::notify::send("Open Antigravity", &msg);
             }
         }
         self.last_winning_upstream = Some(winner_name);
@@ -440,47 +464,7 @@ impl App {
         std::thread::Builder::new()
             .name("proxy-test".to_string())
             .spawn(move || {
-                let start = std::time::Instant::now();
-                let res = (|| -> Result<(u128, Option<String>), String> {
-                    let proxies = crate::upstream::parse_multiple(&input)?;
-                    if proxies.is_empty() {
-                        return Err("прокси не указан".to_string());
-                    }
-                    if proxies.len() == 1 {
-                        let up = &proxies[0];
-                        let _sock = crate::upstream::open(
-                            up,
-                            "daily-cloudcode-pa.googleapis.com",
-                            443,
-                            std::time::Duration::from_secs(6),
-                        )?;
-                        let rtt = start.elapsed().as_millis();
-                        let loc = crate::upstream::exit_info(up)
-                            .map(|(ip, country)| format!("{ip} ({country})"));
-                        crate::upstream::record_upstream_result(up, Ok((rtt as u64, loc.clone())));
-                        Ok((rtt, loc))
-                    } else {
-                        // Multi-proxy race: test all nodes and select the fastest responsive one
-                        let race = crate::upstream::race_all_upstreams(std::time::Duration::from_secs(4));
-                        let best = race.iter().filter_map(|(up, res)| {
-                            match res {
-                                Ok((rtt, loc)) => Some((*rtt, loc.clone(), up.display())),
-                                Err(_) => None,
-                            }
-                        }).min_by_key(|(rtt, _, _)| *rtt);
-
-                        if let Some((best_rtt, loc, display)) = best {
-                            let loc_text = match loc {
-                                Some(l) => format!("{l} · лучший узел: {display}"),
-                                None => format!("лучший узел: {display}"),
-                            };
-                            Ok((best_rtt as u128, Some(loc_text)))
-                        } else {
-                            Err("все указанные узлы прокси не ответили".to_string())
-                        }
-                    }
-                })();
-                let _ = tx.send(res);
+                let _ = tx.send(run_proxy_test(&input));
                 ctx.request_repaint();
             })
             .ok();
@@ -559,24 +543,7 @@ impl App {
                     });
                 }
                 crate::update::UpdateProgress::Failed(err) => {
-                    ui.horizontal_wrapped(|ui| {
-                        widgets::show_icon(ui, widgets::Icon::Cross, theme::BAD, 13.0);
-                        ui.label(
-                            egui::RichText::new(format!("Ошибка обновления: {err}"))
-                                .color(theme::BAD)
-                                .size(11.5),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if widgets::flat_btn(ui, None, "Скрыть", 11.5).clicked() {
-                                self.auto_update_progress = None;
-                            }
-                            if widgets::flat_btn(ui, None, "Открыть релиз", 11.5).clicked() {
-                                if let Some(url) = rel.landing_url() {
-                                    crate::utils::open_url(url);
-                                }
-                            }
-                        });
-                    });
+                    self.render_update_failed_bar(ui, &rel, &err);
                 }
             }
             return;
@@ -650,6 +617,14 @@ impl App {
                 ),
             };
             self.manual_result = Some((label, tooltip, std::time::Instant::now()));
+        }
+        while let Ok(report) = self.live_check_rx.try_recv() {
+            self.live_check_running = false;
+            self.live_check_result = Some(report);
+        }
+        while let Ok(outcome) = self.wsl_proxy_rx.try_recv() {
+            self.wsl_proxy_running = false;
+            self.wsl_proxy_result = Some(outcome);
         }
         while let Ok(report) = self.diag_rx.try_recv() {
             self.diag_running = false;
@@ -730,13 +705,7 @@ impl App {
                 gate::Signal::Gate(view) => {
                     self.gate = *view;
                     self.gate_at = std::time::Instant::now();
-                    if let Some(ms) = self.gate.relay.as_ref().and_then(|r| r.routes.first()).and_then(|row| row.latency_ms) {
-                        self.last_rtt = Some(ms);
-                        self.latency_history.push(ms);
-                        if self.latency_history.len() > 30 {
-                            self.latency_history.remove(0);
-                        }
-                    }
+                    self.record_gate_latency();
                 }
                 // The watcher decides *when* it is worth re-measuring; the
                 // worker is the only thing that may take the measurement, so the
@@ -1152,6 +1121,142 @@ fn without_source_location(msg: &str) -> &str {
 
 fn title() -> String {
     format!("Open Antigravity v{}", update::current_version())
+}
+
+pub(super) type ShortcutStatus = (std::time::Instant, Result<String, String>);
+type ProfileTestUpdate = (String, Result<u64, String>, bool);
+
+fn run_profile_batch(
+    addrs: Vec<String>,
+    tx: std::sync::mpsc::Sender<ProfileTestUpdate>,
+    ctx: egui::Context,
+) {
+    let total = addrs.len();
+    let mut done = 0usize;
+    for chunk in addrs.chunks(4) {
+        std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|addr| {
+                    let a = addr.clone();
+                    s.spawn(move || probe_profile_addr(a))
+                })
+                .collect();
+            for h in handles {
+                done += 1;
+                if let Ok((a, res)) = h.join() {
+                    let _ = tx.send((a, res, done >= total));
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+    if done == 0 {
+        let _ = tx.send((String::new(), Err("нет адресов".to_string()), true));
+        ctx.request_repaint();
+    }
+}
+
+impl App {
+    fn render_update_failed_bar(&mut self, ui: &mut egui::Ui, rel: &update::UpdateInfo, err: &str) {
+        let mut dismiss = false;
+        ui.horizontal_wrapped(|ui| {
+            widgets::show_icon(ui, widgets::Icon::Cross, theme::BAD, 13.0);
+            ui.label(
+                egui::RichText::new(format!("Ошибка обновления: {err}"))
+                    .color(theme::BAD)
+                    .size(11.5),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                dismiss = widgets::flat_btn(ui, None, "Скрыть", 11.5).clicked();
+                if widgets::flat_btn(ui, None, "Открыть релиз", 11.5).clicked() {
+                    open_landing_url(rel);
+                }
+            });
+        });
+        if dismiss {
+            self.auto_update_progress = None;
+        }
+    }
+
+    fn record_gate_latency(&mut self) {
+        let Some(ms) = self
+            .gate
+            .relay
+            .as_ref()
+            .and_then(|r| r.routes.first())
+            .and_then(|row| row.latency_ms)
+        else {
+            return;
+        };
+        self.last_rtt = Some(ms);
+        self.latency_history.push(ms);
+        if self.latency_history.len() > 30 {
+            self.latency_history.remove(0);
+        }
+    }
+}
+
+fn open_landing_url(rel: &update::UpdateInfo) {
+    if let Some(url) = rel.landing_url() {
+        crate::utils::open_url(url);
+    }
+}
+
+fn probe_profile_addr(addr: String) -> (String, Result<u64, String>) {
+    let t0 = std::time::Instant::now();
+    let res = crate::upstream::parse_multiple(&addr).and_then(|list| {
+        let Some(up) = list.first() else {
+            return Err("пустой адрес".to_string());
+        };
+        let _sock = crate::upstream::open(
+            up,
+            "daily-cloudcode-pa.googleapis.com",
+            443,
+            std::time::Duration::from_secs(4),
+        )?;
+        Ok(t0.elapsed().as_millis() as u64)
+    });
+    (addr, res)
+}
+
+fn run_proxy_test(input: &str) -> Result<(u128, Option<String>), String> {
+    let start = std::time::Instant::now();
+    let proxies = crate::upstream::parse_multiple(input)?;
+    if proxies.is_empty() {
+        return Err("прокси не указан".to_string());
+    }
+    if proxies.len() == 1 {
+        let up = &proxies[0];
+        let _sock = crate::upstream::open(
+            up,
+            "daily-cloudcode-pa.googleapis.com",
+            443,
+            std::time::Duration::from_secs(6),
+        )?;
+        let rtt = start.elapsed().as_millis();
+        let loc = crate::upstream::exit_info(up)
+            .map(|(ip, country)| format!("{ip} ({country})"));
+        crate::upstream::record_upstream_result(up, Ok((rtt as u64, loc.clone())));
+        return Ok((rtt, loc));
+    }
+    // Multi-proxy race: test all nodes and select the fastest responsive one.
+    let race = crate::upstream::race_all_upstreams(std::time::Duration::from_secs(4));
+    let best = race
+        .iter()
+        .filter_map(|(up, res)| match res {
+            Ok((rtt, loc)) => Some((*rtt, loc.clone(), up.display())),
+            Err(_) => None,
+        })
+        .min_by_key(|(rtt, _, _)| *rtt);
+    let Some((best_rtt, loc, display)) = best else {
+        return Err("все указанные узлы прокси не ответили".to_string());
+    };
+    let loc_text = match loc {
+        Some(l) => format!("{l} · лучший узел: {display}"),
+        None => format!("лучший узел: {display}"),
+    };
+    Ok((best_rtt as u128, Some(loc_text)))
 }
 
 #[cfg(test)]

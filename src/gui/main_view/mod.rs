@@ -87,24 +87,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                 .on_hover_text(mode_tooltip);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(what) = &app.busy {
-                        ui.label(egui::RichText::new(what).size(11.5).color(theme::MUTED));
-                        ui.add(egui::Spinner::new().size(11.0));
-                    } else if app.current_tab != Tab::Main {
-                        // On Overview the verdict sits right below; avoid saying it twice (U14).
-                        if let Some(f) = cards::facts(app) {
-                            let h = status::headline(&f);
-                            let (accent, label) = match h.tone {
-                                Tone::Ok => (theme::OK, "Подключено"),
-                                Tone::Wait => (theme::ACCENT, "Готов"),
-                                Tone::Fixing => (theme::WARN, "Настройка"),
-                                Tone::Action => (theme::BAD, "Внимание"),
-                                Tone::Off => (theme::SUBTLE, "Выключено"),
-                            };
-                            ui.label(egui::RichText::new(label).size(11.5).color(theme::MUTED));
-                            widgets::pulsing_dot(ui, accent, h.tone != Tone::Off);
-                        }
-                    }
+                    render_header_status(app, ui);
                 });
             });
         });
@@ -265,4 +248,29 @@ fn footer(app: &mut App, ui: &mut egui::Ui) {
     if let Some(path) = reveal_report {
         crate::utils::reveal_in_explorer(&path);
     }
+}
+
+fn render_header_status(app: &App, ui: &mut egui::Ui) {
+    if let Some(what) = &app.busy {
+        ui.label(egui::RichText::new(what).size(11.5).color(theme::MUTED));
+        ui.add(egui::Spinner::new().size(11.0));
+        return;
+    }
+    if app.current_tab == Tab::Main {
+        return;
+    }
+    // On Overview the verdict sits right below; avoid saying it twice (U14).
+    let Some(f) = cards::facts(app) else {
+        return;
+    };
+    let h = status::headline(&f);
+    let (accent, label) = match h.tone {
+        Tone::Ok => (theme::OK, "Подключено"),
+        Tone::Wait => (theme::ACCENT, "Готов"),
+        Tone::Fixing => (theme::WARN, "Настройка"),
+        Tone::Action => (theme::BAD, "Внимание"),
+        Tone::Off => (theme::SUBTLE, "Выключено"),
+    };
+    ui.label(egui::RichText::new(label).size(11.5).color(theme::MUTED));
+    widgets::pulsing_dot(ui, accent, h.tone != Tone::Off);
 }

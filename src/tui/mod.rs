@@ -371,49 +371,42 @@ impl App {
     }
 
     fn launch_selected_or_any(&mut self, row: Option<Row>) {
-        if let Some(Row::Install(idx)) = row {
-            if let Some(inst) = self.status.as_ref().and_then(|s| s.installs.get(idx)) {
-                if let Some(path) = &inst.path {
-                    match crate::platform::launcher::launch_install(path) {
-                        Ok(msg) => {
-                            self.toast(msg.clone());
-                            if self.log.len() >= LOG_LIMIT {
-                                self.log.remove(0);
-                            }
-                            self.log.push((Level::Ok, msg));
-                        }
-                        Err(err) => {
-                            let msg = format!("Ошибка запуска: {err}");
-                            self.toast(msg.clone());
-                            if self.log.len() >= LOG_LIMIT {
-                                self.log.remove(0);
-                            }
-                            self.log.push((Level::Err, msg));
-                        }
-                    }
-                    return;
-                }
-            }
+        if let Some(path) = self.selected_install_path(row) {
+            let outcome = crate::platform::launcher::launch_install(&path);
+            self.record_launch_outcome(outcome);
+            return;
         }
 
         let manual_paths = crate::settings::Settings::load().manual_paths;
-        match crate::platform::launcher::launch_target(crate::platform::launcher::AutoLaunchTarget::Any, &manual_paths) {
-            Ok(msg) => {
-                self.toast(msg.clone());
-                if self.log.len() >= LOG_LIMIT {
-                    self.log.remove(0);
-                }
-                self.log.push((Level::Ok, msg));
-            }
-            Err(err) => {
-                let msg = format!("Ошибка запуска: {err}");
-                self.toast(msg.clone());
-                if self.log.len() >= LOG_LIMIT {
-                    self.log.remove(0);
-                }
-                self.log.push((Level::Err, msg));
-            }
+        let outcome = crate::platform::launcher::launch_target(
+            crate::platform::launcher::AutoLaunchTarget::Any,
+            &manual_paths,
+        );
+        self.record_launch_outcome(outcome);
+    }
+
+    fn selected_install_path(&self, row: Option<Row>) -> Option<std::path::PathBuf> {
+        let Some(Row::Install(idx)) = row else {
+            return None;
+        };
+        self.status
+            .as_ref()?
+            .installs
+            .get(idx)?
+            .path
+            .clone()
+    }
+
+    fn record_launch_outcome(&mut self, outcome: Result<String, String>) {
+        let (level, msg) = match outcome {
+            Ok(msg) => (Level::Ok, msg),
+            Err(err) => (Level::Err, format!("Ошибка запуска: {err}")),
+        };
+        self.toast(msg.clone());
+        if self.log.len() >= LOG_LIMIT {
+            self.log.remove(0);
         }
+        self.log.push((level, msg));
     }
 
     /// Takes in everything the worker and the watchers sent. True when anything

@@ -81,6 +81,7 @@ pub(in crate::gui::main_view) fn logs_screen(app: &mut App, ui: &mut egui::Ui, a
         app.logs_copied_at = None;
     }
     let visible = app.log_filter.visible(&app.log);
+    let log_is_empty = app.log.is_empty();
     if copy {
         ui.ctx()
             .copy_text(crate::gui::log_view::Filter::copy_text(&visible));
@@ -100,64 +101,70 @@ pub(in crate::gui::main_view) fn logs_screen(app: &mut App, ui: &mut egui::Ui, a
                 .stick_to_bottom(app.log_filter.follow)
                 .show(ui, |ui| {
                     if visible.is_empty() {
-                        ui.add_space(48.0);
-                        ui.vertical_centered(|ui| {
-                            let message = if app.log.is_empty() {
-                                "Журнал пуст"
-                            } else {
-                                "По текущему фильтру ничего не найдено"
-                            };
-                            ui.label(egui::RichText::new(message).size(12.5).color(theme::MUTED));
-                            if !app.log.is_empty()
-                                && (!app.log_filter.query.is_empty()
-                                    || app.log_filter.problems_only)
-                            {
-                                ui.add_space(8.0);
-                                if widgets::btn(ui, None, "Сбросить фильтр", 11.5, None).clicked() {
-                                    app.log_filter.query.clear();
-                                    app.log_filter.problems_only = false;
-                                }
-                            }
-                        });
-                        ui.add_space(48.0);
+                        render_empty_logs(&mut app.log_filter, log_is_empty, ui);
                         return;
                     }
                     for (lvl, line) in visible {
-                        let (tag, tag_col, text_color) = match lvl {
-                            Level::Ok => ("OK  ", theme::OK, theme::TEXT),
-                            Level::Err => ("ERR ", theme::BAD, theme::BAD),
-                            Level::Warn => ("WARN", theme::WARN, theme::WARN),
-                            Level::Step => ("STEP", theme::ACCENT, theme::TEXT),
-                            _ => ("INFO", theme::SUBTLE, theme::MUTED),
-                        };
-                        egui::Frame::new()
-                            .inner_margin(egui::Margin {
-                                left: 12,
-                                right: 12,
-                                top: 2,
-                                bottom: 2,
-                            })
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(tag)
-                                            .size(10.5)
-                                            .monospace()
-                                            .color(tag_col),
-                                    );
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(line)
-                                                .size(11.0)
-                                                .monospace()
-                                                .color(text_color),
-                                        )
-                                        .wrap(),
-                                    );
-                                });
-                            });
+                        render_log_line(ui, *lvl, line);
                     }
                 });
+        });
+}
+
+fn render_empty_logs(filter: &mut crate::gui::log_view::Filter, log_is_empty: bool, ui: &mut egui::Ui) {
+    ui.add_space(48.0);
+    ui.vertical_centered(|ui| {
+        let message = if log_is_empty {
+            "Журнал пуст"
+        } else {
+            "По текущему фильтру ничего не найдено"
+        };
+        ui.label(egui::RichText::new(message).size(12.5).color(theme::MUTED));
+        let filtered = !log_is_empty && (!filter.query.is_empty() || filter.problems_only);
+        if filtered {
+            ui.add_space(8.0);
+            if widgets::btn(ui, None, "Сбросить фильтр", 11.5, None).clicked() {
+                filter.query.clear();
+                filter.problems_only = false;
+            }
+        }
+    });
+    ui.add_space(48.0);
+}
+
+fn render_log_line(ui: &mut egui::Ui, lvl: Level, line: &str) {
+    let (tag, tag_col, text_color) = match lvl {
+        Level::Ok => ("OK  ", theme::OK, theme::TEXT),
+        Level::Err => ("ERR ", theme::BAD, theme::BAD),
+        Level::Warn => ("WARN", theme::WARN, theme::WARN),
+        Level::Step => ("STEP", theme::ACCENT, theme::TEXT),
+        _ => ("INFO", theme::SUBTLE, theme::MUTED),
+    };
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: 12,
+            right: 12,
+            top: 2,
+            bottom: 2,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(tag)
+                        .size(10.5)
+                        .monospace()
+                        .color(tag_col),
+                );
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(line)
+                            .size(11.0)
+                            .monospace()
+                            .color(text_color),
+                    )
+                    .wrap(),
+                );
+            });
         });
 }
