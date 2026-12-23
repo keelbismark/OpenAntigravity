@@ -138,6 +138,9 @@ use std::fs;
             url_linux: Some("https://example.com/linux.tar.gz".into()),
             url_appimage: Some("https://example.com/appimage".into()),
             sha256_windows: None,
+            sha256_windows_setup: None,
+            url_macos: None,
+            sha256_macos: None,
             sha256_linux: None,
             sha256_appimage: None,
             sha256: None,
@@ -246,8 +249,25 @@ use std::fs;
         assert!(verify_file_sha256(&temp_file, &hash).is_ok());
         assert!(verify_file_sha256(&temp_file, &hash.to_uppercase()).is_ok());
         assert!(verify_file_sha256(&temp_file, "0000000000000000000000000000000000000000000000000000000000000000").is_err());
+        assert!(verify_file_sha256(&temp_file, "").is_err());
+        assert!(verify_file_sha256(&temp_file, "   ").is_err());
+        assert!(verify_file_sha256(&temp_file, "abcd").is_err());
+        assert!(verify_file_sha256(&temp_file, &"z".repeat(64)).is_err());
 
         let _ = fs::remove_file(&temp_file);
+    }
+
+    #[test]
+    fn private_staging_dirs_are_unique_and_removed_on_drop() {
+        let p1 = {
+            let d1 = create_staging_dir("oag_test_stage_").expect("stage 1");
+            let d2 = create_staging_dir("oag_test_stage_").expect("stage 2");
+            assert_ne!(d1.path(), d2.path());
+            assert!(d1.path().is_dir());
+            assert!(d2.path().is_dir());
+            d1.path().to_path_buf()
+        };
+        assert!(!p1.exists(), "staging dir must be deleted on drop");
     }
 
     #[test]
@@ -261,6 +281,9 @@ use std::fs;
             url_windows_setup: None,
             url_windows_portable: None,
             sha256_windows: Some("abc_win".into()),
+            sha256_windows_setup: Some("abc_win_setup".into()),
+            url_macos: None,
+            sha256_macos: Some("abc_macos".into()),
             url_linux: None,
             sha256_linux: Some("abc_linux".into()),
             url_appimage: None,

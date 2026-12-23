@@ -129,6 +129,11 @@ pub struct Settings {
     /// Optional automatic launcher target for Antigravity components on startup.
     #[serde(default)]
     pub auto_launch: AutoLaunchTarget,
+
+    /// Optional command invoked (with 20 s cooldown / 25 s timeout) when
+    /// Antigravity logs a region-400 refusal, allowing egress rotation.
+    #[serde(default)]
+    pub relay_rotate_cmd: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -164,6 +169,7 @@ impl Default for Settings {
             manual_paths: Vec::new(),
             autostart_as_admin: default_autostart_as_admin(),
             auto_launch: AutoLaunchTarget::None,
+            relay_rotate_cmd: String::new(),
         }
     }
 }

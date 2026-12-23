@@ -146,13 +146,17 @@ fn set_windows_enabled_with_admin(enabled: bool, as_admin: bool) -> Result<(), S
                     exe = exe_str.replace('\'', "''"),
                     task = AUTOSTART_TASK_NAME,
                 );
-                if let Some(out) = crate::utils::powershell_within(&task_script, std::time::Duration::from_secs(10)) {
-                    if !out.status.success() {
-                        let err = String::from_utf8_lossy(&out.stderr);
-                        return Err(format!("Ошибка создания задачи планировщика: {}", err.trim()));
-                    }
-                } else {
-                    return Err("Не удалось выполнить PowerShell для создания задачи планировщика".to_string());
+                let Some(out) =
+                    crate::utils::powershell_within(&task_script, std::time::Duration::from_secs(10))
+                else {
+                    return Err(
+                        "Не удалось выполнить PowerShell для создания задачи планировщика"
+                            .to_string(),
+                    );
+                };
+                if !out.status.success() {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!("Ошибка создания задачи планировщика: {}", err.trim()));
                 }
             } else {
                 // Если текущий процесс не админ, запрашиваем повышение привилегий один раз через UAC

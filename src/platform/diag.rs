@@ -54,6 +54,105 @@ impl DiagStatus {
     }
 }
 
+fn append_network_conflict_items(items: &mut Vec<DiagItem>) {
+    use crate::platform::net_conflicts;
+    if let Some(tun) = net_conflicts::detect_tun_interface() {
+        items.push(DiagItem {
+            category: "DNS-обход",
+            name: "Активный TUN / VPN-интерфейс".to_string(),
+            status: DiagStatus::Info,
+            summary: format!("Маршрут по умолчанию идёт через {tun}"),
+            details: vec![
+                "Виртуальный интерфейс может перехватывать DNS или трафик Antigravity.".to_string(),
+            ],
+            fix: None,
+        });
+    }
+    let fake_ips = net_conflicts::detect_fake_ip_resolution();
+    if !fake_ips.is_empty() {
+        let rendered: Vec<String> = fake_ips.iter().map(ToString::to_string).collect();
+        items.push(DiagItem {
+            category: "DNS-обход",
+            name: "Конфликт fake-ip (198.18.0.0/15)".to_string(),
+            status: DiagStatus::Warn,
+            summary: format!("Домен Antigravity резолвится в fake-ip: {}", rendered.join(", ")),
+            details: vec![
+                "TUN-прокси подменяет DNS на пул 198.18.0.0/15 и может обходить локальный релей."
+                    .to_string(),
+            ],
+            fix: None,
+        });
+    }
+    let gpo = net_conflicts::gpo_nrpt_rules();
+    if !gpo.is_empty() {
+        items.push(DiagItem {
+            category: "DNS-обход",
+            name: "Групповые политики NRPT (GPO)".to_string(),
+            status: DiagStatus::Warn,
+            summary: format!("Обнаружены политики GPO NRPT ({})", gpo.len()),
+            details: gpo,
+            fix: None,
+        });
+    }
+    if let Some(foreign) = net_conflicts::foreign_ag_ls_proxy() {
+        items.push(DiagItem {
+            category: "Маршрутизация",
+            name: "Сторонний прокси AG_LS_PROXY".to_string(),
+            status: DiagStatus::Warn,
+            summary: format!("Задан сторонний AG_LS_PROXY: {foreign}"),
+            details: vec!["Другой инструмент может перехватывать трафик Language Server.".to_string()],
+            fix: None,
+        });
+    }
+    let stale = net_conflicts::stale_proxy_vars();
+    if !stale.is_empty() {
+        let details = stale
+            .into_iter()
+            .map(|(k, v)| format!("{k} -> {v} (недоступен)"))
+            .collect();
+        items.push(DiagItem {
+            category: "Маршрутизация",
+            name: "Системные прокси-переменные".to_string(),
+            status: DiagStatus::Warn,
+            summary: "Найдены недоступные прокси-переменные окружения".to_string(),
+            details,
+            fix: None,
+        });
+    }
+}
+
+fn upstream_exit_item(up: &crate::upstream::Upstream, details: &mut Vec<String>) -> DiagItem {
+    let Some((ip, country)) = crate::upstream::exit_info(up) else {
+        details.push("Определение страны выхода: тайм-аут или закрыт trace".to_string());
+        return DiagItem {
+            category: "Маршрутизация",
+            name: "Апстрим-прокси".to_string(),
+            status: DiagStatus::Ok,
+            summary: "Туннель работает (страна не определена)".to_string(),
+            details: std::mem::take(details),
+            fix: None,
+        };
+    };
+    details.push(format!("Выход прокси: {} (страна: {})", ip, country));
+    let is_blocked = country.eq_ignore_ascii_case("RU") || country.eq_ignore_ascii_case("BY");
+    DiagItem {
+        category: "Маршрутизация",
+        name: "Апстрим-прокси".to_string(),
+        status: if is_blocked {
+            DiagStatus::Fail
+        } else {
+            DiagStatus::Ok
+        },
+        summary: if is_blocked {
+            format!("Прокси выходит в заблокированной стране ({})!", country)
+        } else {
+            format!("Работает исправно (выход: {}, {})", country, ip)
+        },
+        details: std::mem::take(details),
+        fix: None,
+    }
+}
+
 /// One-click remediation action for issues detected during diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoFixAction {
@@ -107,12 +206,16 @@ impl DiagReport {
             .items
             .iter()
             .map(|i| {
+                let (code, zone, advice) = crate::platform::diag_codes::classify(&i.name);
                 json!({
                     "category": i.category,
                     "name": i.name,
+                    "code": code,
+                    "zone": zone.as_str(),
                     "status": i.status.as_str(),
                     "summary": i.summary,
                     "details": i.details,
+                    "advice": advice,
                     "fixable": i.fix.is_some(),
                     "fix_action": i.fix.map(|f| f.label()),
                 })
@@ -166,6 +269,11 @@ impl DiagReport {
             for d in &item.details {
                 let _ = writeln!(out, "         └─ {}", d);
             }
+            if !item.status.is_ok() {
+                if let (_, _, Some(advice)) = crate::platform::diag_codes::classify(&item.name) {
+                    let _ = writeln!(out, "         ↳  Совет: {}", advice);
+                }
+            }
         }
 
         let _ = writeln!(out, "\n{}", border);
@@ -179,6 +287,70 @@ impl DiagReport {
         let _ = writeln!(out, "{}\n", border);
         out
     }
+}
+
+/// Replays a saved `--check --json` report offline without touching the network.
+pub fn replay_json(text: &str, use_ansi: bool) -> Result<(String, DiagStatus), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("некорректный JSON отчёта: {e}"))?;
+    let items_arr = value
+        .get("items")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "в отчёте отсутствует массив items".to_owned())?;
+    let timestamp = value
+        .get("timestamp")
+        .and_then(|v| v.as_str())
+        .unwrap_or("неизвестно")
+        .to_owned();
+    let mut items = Vec::with_capacity(items_arr.len());
+    for entry in items_arr {
+        let name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("проверка");
+        let status = match entry.get("status").and_then(|v| v.as_str()).unwrap_or("info") {
+            "ok" => DiagStatus::Ok,
+            "warn" => DiagStatus::Warn,
+            "fail" => DiagStatus::Fail,
+            _ => DiagStatus::Info,
+        };
+        let summary = entry
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        let details = entry
+            .get("details")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let category = match entry.get("category").and_then(|v| v.as_str()).unwrap_or("") {
+            "Окружение" => "Окружение",
+            "Установки" => "Установки",
+            "Локальный сервис" => "Локальный сервис",
+            "DNS-обход" => "DNS-обход",
+            "Маршрутизация" => "Маршрутизация",
+            _ => "Отчёт",
+        };
+        items.push(DiagItem {
+            category,
+            name: name.to_owned(),
+            status,
+            summary,
+            details,
+            fix: None,
+        });
+    }
+    let report = DiagReport {
+        items,
+        timestamp,
+        latency_ms: value
+            .get("latency_ms")
+            .and_then(|v| v.as_u64())
+            .map(|ms| ms as u32),
+    };
+    Ok((report.to_string_formatted(use_ansi), report.overall_status()))
 }
 
 /// Выполняет автоматическое исправление обнаруженной неполадки.
@@ -490,6 +662,28 @@ pub fn run_diagnostics() -> DiagReport {
         });
     }
 
+    // 4b. Конфликтующие записи в системном hosts вне нашего блока
+    let foreign_pins = crate::network::hosts::foreign_pins();
+    if !foreign_pins.is_empty() {
+        items.push(DiagItem {
+            category: "DNS-обход",
+            name: "Конфликтующие записи в hosts".to_string(),
+            status: DiagStatus::Warn,
+            summary: format!(
+                "Найдено сторонних записей: {} (перебивают NRPT/loopback)",
+                foreign_pins.len()
+            ),
+            details: vec![
+                format!("Файл: {}", crate::network::hosts::hosts_path().display()),
+                format!("Домены: {}", foreign_pins.join(", ")),
+            ],
+            fix: None,
+        });
+    }
+
+    // 4c. Сетевые и системные конфликты (TUN, fake-ip, GPO NRPT, залипшие прокси)
+    append_network_conflict_items(&mut items);
+
     // 5. Апстрим-прокси
     let builtin = crate::upstream::builtin_proxy();
     let configured = crate::upstream::configured();
@@ -543,43 +737,7 @@ pub fn run_diagnostics() -> DiagReport {
                     }
 
                     // Тест 4: Геолокация выхода
-                    match crate::upstream::exit_info(&up) {
-                        Some((ip, country)) => {
-                            upstream_details.push(format!("Выход прокси: {} (страна: {})", ip, country));
-                            let is_blocked = country.eq_ignore_ascii_case("RU")
-                                || country.eq_ignore_ascii_case("BY");
-                            let status = if is_blocked {
-                                DiagStatus::Fail
-                            } else {
-                                DiagStatus::Ok
-                            };
-                            let summary = if is_blocked {
-                                format!("Прокси выходит в заблокированной стране ({})!", country)
-                            } else {
-                                format!("Работает исправно (выход: {}, {})", country, ip)
-                            };
-
-                            items.push(DiagItem {
-                                category: "Маршрутизация",
-                                name: "Апстрим-прокси".to_string(),
-                                status,
-                                summary,
-                                details: upstream_details,
-                                fix: None,
-                            });
-                        }
-                        None => {
-                            upstream_details.push("Определение страны выхода: тайм-аут или закрыт trace".to_string());
-                            items.push(DiagItem {
-                                category: "Маршрутизация",
-                                name: "Апстрим-прокси".to_string(),
-                                status: DiagStatus::Ok,
-                                summary: "Туннель работает (страна не определена)".to_string(),
-                                details: upstream_details,
-                                fix: None,
-                            });
-                        }
-                    }
+                    items.push(upstream_exit_item(&up, &mut upstream_details));
                 }
                 Err(e) => {
                     upstream_details.push(format!("HTTP CONNECT туннель: ошибка ({})", e));

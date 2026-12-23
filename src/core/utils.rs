@@ -593,22 +593,24 @@ pub fn mask_path(path: &str) -> String {
     let mut result = cleaned.to_string();
 
     let mut replace_env = |var_name: &str, placeholder: &str| {
-        if let Ok(val) = env::var(var_name) {
-            let val_clean = val
-                .strip_prefix(r"\\?\UNC\")
-                .or_else(|| val.strip_prefix(r"\\?\"))
-                .unwrap_or(&val);
-            if !val_clean.is_empty() {
-                if result.contains(val_clean) {
-                    result = result.replace(val_clean, placeholder);
-                } else {
-                    let lower_res = result.to_lowercase();
-                    let lower_val = val_clean.to_lowercase();
-                    if let Some(idx) = lower_res.find(&lower_val) {
-                        result.replace_range(idx..idx + val_clean.len(), placeholder);
-                    }
-                }
-            }
+        let Ok(val) = env::var(var_name) else {
+            return;
+        };
+        let val_clean = val
+            .strip_prefix(r"\\?\UNC\")
+            .or_else(|| val.strip_prefix(r"\\?\"))
+            .unwrap_or(&val);
+        if val_clean.is_empty() {
+            return;
+        }
+        if result.contains(val_clean) {
+            result = result.replace(val_clean, placeholder);
+            return;
+        }
+        let lower_res = result.to_lowercase();
+        let lower_val = val_clean.to_lowercase();
+        if let Some(idx) = lower_res.find(&lower_val) {
+            result.replace_range(idx..idx + val_clean.len(), placeholder);
         }
     };
 

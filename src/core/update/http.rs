@@ -155,8 +155,10 @@ pub(super) fn decode_chunked(raw: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+pub(super) type HttpResponse = (u16, Option<String>, Vec<u8>);
+
 /// One HTTP/1.1 GET against an already-parsed URL. Returns `(status, Location, body)`.
-pub(super) fn http_request(url: &ParsedUrl) -> Result<(u16, Option<String>, Vec<u8>), String> {
+pub(super) fn http_request(url: &ParsedUrl) -> Result<HttpResponse, String> {
     let mut sock = connect_tcp(&url.host, url.port)?;
 
     if url.tls {
@@ -217,7 +219,7 @@ fn roundtrip<S: Read + Write>(stream: &mut S, url: &ParsedUrl) -> Result<Vec<u8>
     Ok(response_buf)
 }
 
-pub(super) fn parse_response(raw: &[u8]) -> Result<(u16, Option<String>, Vec<u8>), String> {
+pub(super) fn parse_response(raw: &[u8]) -> Result<HttpResponse, String> {
     let header_delim = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")

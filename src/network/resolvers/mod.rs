@@ -16,7 +16,7 @@ mod tests;
 pub use engine::{
     force_substitution, forget_names, genuine_a, refresh, resolve_a_best, resolve_best,
     served_verdict, set_vpn_active, substitution_forced, substitution_forced_for,
-    substituting_addrs, tunnel_carries_client, vpn_is_active, warm,
+    substituting_addrs, tunnel_carries_client, vpn_is_active, warm, WireAnswer,
 };
 pub use endpoints::refresh_dns_ai_endpoints;
 pub use providers::{

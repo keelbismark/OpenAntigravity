@@ -57,6 +57,9 @@ const NRPT_LEGACY_TAGS: &[&str] = &crate::platform::legacy::NRPT_TAGS;
 const NRPT_CORE: &[&str] = &[
     "cloudcode-pa.googleapis.com",
     "daily-cloudcode-pa.googleapis.com",
+    // Observed in Android client (jetski_core_bundle.qbc) and verified live as
+    // google.internal.cloud.code.v1internal.CloudCode.LoadCodeAssist.
+    "cloudcode-daily.pa.googleapis.com",
     // AICode config at sign-in/voice; gated with 403 from a blocked region.
     "aicode.googleapis.com",
 ];
@@ -247,6 +250,16 @@ fn restore_ipv4_precedence() {
 
 #[cfg(not(target_os = "windows"))]
 pub fn remove_dns_nrpt() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = crate::platform::resolver_macos::revert();
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("OAG_SPLIT_DNS").is_some()
+        || crate::platform::resolver_linux::state_path().exists()
+    {
+        let _ = crate::platform::resolver_linux::revert();
+    }
     hosts_pin::remove_entries().ok();
     flush_client_cache();
     invalidate_cache();
@@ -302,7 +315,13 @@ pub fn is_nrpt_applied() -> bool {
             return v;
         }
     }
-    let applied = hosts_pin::is_applied();
+    #[cfg(target_os = "macos")]
+    let platform_applied = crate::platform::resolver_macos::state_path().exists();
+    #[cfg(target_os = "linux")]
+    let platform_applied = crate::platform::resolver_linux::state_path().exists();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let platform_applied = false;
+    let applied = platform_applied || hosts_pin::is_applied();
     if let Ok(mut cache) = NRPT_CACHE.lock() {
         *cache = Some(applied);
     }
@@ -549,10 +568,47 @@ const HELPER_LIMIT: Duration = Duration::from_secs(15);
 
 #[cfg(not(target_os = "windows"))]
 pub fn setup_dns_nrpt() -> Result<DnsOutcome, String> {
+    let namespaces = NRPT_CORE.to_vec();
+    let domain_set: std::collections::BTreeSet<String> =
+        namespaces.iter().map(|s| (*s).to_owned()).collect();
+
+    #[cfg(target_os = "macos")]
+    if crate::platform::resolver_macos::apply(&domain_set, dns_forwarder::LISTEN_IP).is_ok() {
+        flush_client_cache();
+        invalidate_cache();
+        return Ok(DnsOutcome {
+            vpn_active: false,
+            stood_down_for_vpn: false,
+            client: egress::ClientEgress::Unknown,
+            via_relay: true,
+            pinned: namespaces.iter().map(|s| (*s).to_owned()).collect(),
+            pin_error: None,
+            taken_over: Vec::new(),
+            probe_gave_up: false,
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("OAG_SPLIT_DNS").is_some()
+        && crate::platform::resolver_linux::apply(&domain_set, dns_forwarder::LISTEN_IP).is_ok()
+    {
+        flush_client_cache();
+        invalidate_cache();
+        return Ok(DnsOutcome {
+            vpn_active: false,
+            stood_down_for_vpn: false,
+            client: egress::ClientEgress::Unknown,
+            via_relay: true,
+            pinned: namespaces.iter().map(|s| (*s).to_owned()).collect(),
+            pin_error: None,
+            taken_over: Vec::new(),
+            probe_gave_up: false,
+        });
+    }
+
     // Не вызываем предварительный remove_dns_nrpt(): hosts_pin::write_entries
     // атомарно заменяет существующий блок на новый за один проход.
     // Это исключает появление двух подряд модальных окон ввода пароля pkexec.
-    let namespaces = NRPT_CORE.to_vec();
     let pinned = pin_substituted_hosts(&namespaces, 0)?;
 
     if pinned.is_empty() {
@@ -1004,17 +1060,7 @@ mod tests {
                     p.name,
                     servers
                 ),
-                None => {
-                    if let resolvers::Transport::Doh(endpoint) = p.transport {
-                        for a in endpoint.addrs {
-                            assert!(
-                                !servers.iter().any(|s| s == a),
-                                "DoH address {} leaked into a nameserver list",
-                                a
-                            );
-                        }
-                    }
-                }
+                None => assert_doh_addrs_excluded(&servers, &p.transport),
             }
         }
     }
@@ -1085,6 +1131,19 @@ mod tests {
         } else {
             assert!(!pinned, "no tunnel, so the block should not be there");
             println!("(без VPN пиннинг не нужен — правила NRPT справляются сами)");
+        }
+    }
+
+    fn assert_doh_addrs_excluded(servers: &[String], transport: &resolvers::Transport) {
+        let resolvers::Transport::Doh(endpoint) = transport else {
+            return;
+        };
+        for a in endpoint.addrs {
+            assert!(
+                !servers.iter().any(|s| s == a),
+                "DoH address {} leaked into a nameserver list",
+                a
+            );
         }
     }
 }

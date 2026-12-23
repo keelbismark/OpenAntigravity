@@ -462,24 +462,7 @@ pub fn find_all_installs() -> Vec<PathBuf> {
     let mut installs = discover_installs_fast();
 
     #[cfg(target_os = "windows")]
-    {
-        let ps_cmd = r#"Get-ItemProperty HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName -like '*Antigravity*' -or $_.DisplayName -like '*agy*' -or $_.InstallLocation -like '*Antigravity*' } | ForEach-Object { $_.InstallLocation }"#;
-        if let Some(output) = utils::powershell_within(ps_cmd, Duration::from_secs(20)) {
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                for line in stdout.lines() {
-                    let cleaned = clean_input_path(line);
-                    if !cleaned.is_empty() {
-                        if let Some(resolved) = resolve_install_root(&PathBuf::from(&cleaned)) {
-                            if !installs.contains(&resolved) {
-                                installs.push(resolved);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    append_registry_installs(&mut installs);
 
     #[cfg(not(target_os = "windows"))]
     installs.retain(|p| !is_snap_path(p));
@@ -560,6 +543,21 @@ pub fn process_install(install: &Path) -> Result<InstallOutcome, String> {
                 warnings,
                 summary: bin_summary,
             });
+        }
+
+        // Prefer same-length in-place patching inside app.asar (preserves archive
+        // offsets and refuses archives with integrity metadata).
+        if asar::has_ide_entry(&app_asar) == Some(true) {
+            if let Some(_patched_count) = patcher::ide::patch_ide_asar(&app_asar)? {
+                if let Err(e) = endpoint::remove_ide(install) {
+                    warnings.push(format!("Прежний оверрайд эндпоинта не снят: {}", e));
+                }
+                return Ok(InstallOutcome {
+                    label: "Antigravity IDE",
+                    warnings,
+                    summary: bin_summary,
+                });
+            }
         }
 
         // Older layout: unpack so the JS can be patched.
@@ -706,7 +704,9 @@ pub fn print_help() {
 \
            --fix, --repair            Автоматическое исправление выявленных неполадок
 \
-           --check [--json]           Комплексная сетевая и системная диагностика (self-test)
+           --check [--json] [--live] [--replay <file>]  Диагностика, живой тест и разбор отчёта
+\
+           --wsl-proxy [install|remove|status]          Прокси OAG_GATEWAY для Antigravity в WSL2
 \
            --shortcut                 Создать ярлыки на Рабочем столе и в главном меню
 \
@@ -762,39 +762,69 @@ fn spawn_heartbeat_guard() {
     });
 }
 
-fn main() {
-    // Clean up any stale .old binary left by a previous auto-update
-    let mut just_updated = false;
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            let exe_name = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if let Ok(entries) = fs::read_dir(parent) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        let is_our_old = (name.starts_with("OpenAntigravity") && name.contains(".old"))
-                            || (!exe_name.is_empty() && name.starts_with(exe_name) && name.contains(".old"));
-                        if is_our_old && fs::remove_file(&path).is_ok() {
-                            just_updated = true;
-                        }
-                    }
-                }
+#[cfg(target_os = "windows")]
+fn append_registry_installs(installs: &mut Vec<PathBuf>) {
+    let ps_cmd = r#"Get-ItemProperty HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName -like '*Antigravity*' -or $_.DisplayName -like '*agy*' -or $_.InstallLocation -like '*Antigravity*' } | ForEach-Object { $_.InstallLocation }"#;
+    let Some(output) = utils::powershell_within(ps_cmd, Duration::from_secs(20)) else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        let cleaned = clean_input_path(line);
+        if cleaned.is_empty() {
+            continue;
+        }
+        if let Some(resolved) = resolve_install_root(&PathBuf::from(&cleaned)) {
+            if !installs.contains(&resolved) {
+                installs.push(resolved);
             }
         }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let old_unix = exe.with_extension("old");
-            if old_unix.exists() && fs::remove_file(old_unix).is_ok() {
-                just_updated = true;
-            }
-            if let Ok(appimage) = std::env::var("APPIMAGE") {
-                let old_appimage = std::path::PathBuf::from(appimage).with_extension("AppImage.old");
-                if old_appimage.exists() && fs::remove_file(old_appimage).is_ok() {
+    }
+}
+
+fn cleanup_stale_old_binaries() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let mut just_updated = false;
+    let exe_name = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if let Some(parent) = exe.parent() {
+        if let Ok(entries) = fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_our_old = path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                    name.contains(".old")
+                        && (name.starts_with("OpenAntigravity")
+                            || (!exe_name.is_empty() && name.starts_with(exe_name)))
+                });
+                if is_our_old && fs::remove_file(&path).is_ok() {
                     just_updated = true;
                 }
             }
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let old_unix = exe.with_extension("old");
+        if old_unix.exists() && fs::remove_file(old_unix).is_ok() {
+            just_updated = true;
+        }
+        if let Ok(appimage) = std::env::var("APPIMAGE") {
+            let old_appimage = std::path::PathBuf::from(appimage).with_extension("AppImage.old");
+            if old_appimage.exists() && fs::remove_file(old_appimage).is_ok() {
+                just_updated = true;
+            }
+        }
+    }
+    just_updated
+}
+
+fn main() {
+    // Clean up any stale .old binary left by a previous auto-update
+    let just_updated = cleanup_stale_old_binaries();
 
     if just_updated {
         crate::platform::notify::send(

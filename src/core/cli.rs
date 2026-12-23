@@ -28,6 +28,7 @@ pub fn is_cli_flag(arg: &str) -> bool {
             | "create-shortcut"
             | "launch"
             | "autostart"
+            | "wsl-proxy"
             | "help"
             | "h"
             | "?"
@@ -48,10 +49,16 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     }
 
     let has_json = args.iter().any(|a| a.trim_start_matches('-').eq_ignore_ascii_case("json"));
+    let has_live = args.iter().any(|a| a.trim_start_matches('-').eq_ignore_ascii_case("live"));
+    let replay_path = flag_value(args, "replay");
 
     let cmd = args.iter().skip(1).find_map(|a| {
         let clean = a.trim_start_matches('-').to_ascii_lowercase();
-        if clean == "json" {
+        if clean == "json"
+            || clean == "live"
+            || clean == "replay"
+            || replay_path.as_deref() == Some(a.as_str())
+        {
             None
         } else if is_cli_flag(a) {
             Some(clean)
@@ -65,10 +72,14 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         "patch" => Some(handle_patch()),
         "unpatch" | "revert" => Some(handle_unpatch()),
         "fix" | "repair" => Some(handle_fix()),
-        "check" | "diagnose" | "diag" => Some(handle_check(has_json)),
+        "check" | "diagnose" | "diag" => match replay_path.as_deref() {
+            Some(path) => Some(handle_replay(path)),
+            None => Some(handle_check(has_json, has_live)),
+        },
         "shortcut" | "create-shortcut" => Some(handle_shortcut()),
         "launch" => Some(handle_launch(args)),
         "autostart" => Some(handle_autostart(args)),
+        "wsl-proxy" => Some(handle_wsl_proxy(args)),
         "help" | "h" | "?" => {
             crate::print_help();
             Some(0)
@@ -376,16 +387,111 @@ pub fn handle_fix() -> i32 {
     }
 }
 
-/// Runs diagnostics and prints formatted report or JSON.
-pub fn handle_check(json: bool) -> i32 {
+fn flag_value(args: &[String], name: &str) -> Option<String> {
+    let mut iter = args.iter().skip(1);
+    while let Some(arg) = iter.next() {
+        if arg.trim_start_matches('-').eq_ignore_ascii_case(name) {
+            return iter.next().cloned();
+        }
+    }
+    None
+}
+
+/// Replays a saved diagnostic JSON report offline with no network probes.
+pub fn handle_replay(path: &str) -> i32 {
+    let text = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) => {
+            eprintln!("[FAIL] Не удалось прочитать отчёт {path}: {e}");
+            return 2;
+        }
+    };
+    match diag::replay_json(&text, true) {
+        Ok((rendered, status)) => {
+            println!("{rendered}");
+            if status == DiagStatus::Fail { 1 } else { 0 }
+        }
+        Err(e) => {
+            eprintln!("[FAIL] {e}");
+            2
+        }
+    }
+}
+
+/// Manages Antigravity-only `OAG_GATEWAY` proxy configuration inside WSL2.
+pub fn handle_wsl_proxy(args: &[String]) -> i32 {
+    let action = args
+        .iter()
+        .skip(2)
+        .find(|a| !a.starts_with('-'))
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_else(|| "status".to_owned());
+    if !crate::platform::wsl_proxy::is_valid_action(&action) {
+        eprintln!("[FAIL] Неизвестное действие: {action} (доступно: install | remove | status)");
+        return 2;
+    }
+    let url = format!("http://127.0.0.1:{}", crate::proxy::port());
+    match crate::platform::wsl_proxy::run_action(&action, &url) {
+        Ok(rows) => {
+            for (distro, msg) in rows {
+                println!("  WSL {distro}: {msg}");
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("[FAIL] {e}");
+            1
+        }
+    }
+}
+
+/// Runs diagnostics and prints formatted report or JSON. When `live` is set,
+/// also runs a real `agy models` request through the local proxy.
+pub fn handle_check(json: bool, live: bool) -> i32 {
     let report = diag::run_diagnostics();
+    let foreign_pins = crate::network::hosts::foreign_pins();
+    let live_report = if live {
+        let url = format!("http://127.0.0.1:{}", crate::proxy::port());
+        Some(crate::core::live_check::probe_agy_models(&url))
+    } else {
+        None
+    };
+
     if json {
-        println!("{}", report.to_json());
+        let mut value: serde_json::Value =
+            serde_json::from_str(&report.to_json()).unwrap_or_else(|_| json!({}));
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("foreign_hosts_pins".to_owned(), json!(foreign_pins));
+            if let Some(ref lr) = live_report {
+                obj.insert("live_check".to_owned(), json!(lr));
+            }
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).unwrap_or_else(|_| report.to_json())
+        );
     } else {
         println!("{}", report.to_string_formatted(true));
+        if !foreign_pins.is_empty() {
+            println!(
+                "  [WARN] Сторонние записи в hosts для доменов Antigravity: {}",
+                foreign_pins.join(", ")
+            );
+        }
+        if let Some(ref lr) = live_report {
+            if lr.ok {
+                println!("  [OK]   Живая проверка agy models: {}", lr.detail);
+            } else {
+                let kind = lr
+                    .failure
+                    .map_or("other", crate::core::live_check::FailureKind::label);
+                println!("  [FAIL] Живая проверка agy models ({kind}): {}", lr.detail);
+            }
+        }
     }
 
-    if report.overall_status() == DiagStatus::Fail {
+    let live_failed = live_report.is_some_and(|lr| !lr.ok);
+    if report.overall_status() == DiagStatus::Fail || live_failed {
         1
     } else {
         0
@@ -508,5 +614,33 @@ mod tests {
     fn test_dispatch_unknown_flag_returns_none() {
         let args = vec!["open_antigravity".to_string(), "--unknown-flag-xyz".to_string()];
         assert_eq!(dispatch(&args), None);
+    }
+
+    #[test]
+    fn replays_saved_diag_json_and_validates_wsl_proxy_flag() {
+        assert!(is_cli_flag("--wsl-proxy"));
+        assert!(!is_cli_flag("--exec"));
+        let args = vec![
+            "open_antigravity".into(),
+            "--check".into(),
+            "--replay".into(),
+            "report.json".into(),
+        ];
+        assert_eq!(flag_value(&args, "replay").as_deref(), Some("report.json"));
+        let sample = r#"{
+            "timestamp": "2026-12-23T12:00:00Z",
+            "items": [{
+                "category": "DNS-обход",
+                "name": "Конфликт fake-ip (198.18.0.0/15)",
+                "status": "warn",
+                "summary": "Обнаружен fake-ip",
+                "details": ["198.18.0.1"]
+            }]
+        }"#;
+        let (rendered, status) = diag::replay_json(sample, false).expect("valid report");
+        assert_eq!(status, DiagStatus::Warn);
+        assert!(rendered.contains("198.18.0.1"));
+        assert!(rendered.contains("Совет:"));
+        assert!(diag::replay_json("{}", false).is_err());
     }
 }

@@ -48,18 +48,19 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, bad);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    // This file carries the markers as data; scanning it would
-                    // forbid the detector's own source (the trap `tray.rs`
-                    // avoids by stripping comments before its search).
-                    if path.file_name().is_some_and(|n| n == "encoding.rs") {
-                        continue;
-                    }
-                    if let Ok(text) = std::fs::read_to_string(&path) {
-                        if has_mojibake(&text) {
-                            bad.push(path.display().to_string());
-                        }
-                    }
+                    continue;
+                }
+                if !path.extension().is_some_and(|e| e == "rs") {
+                    continue;
+                }
+                // This file carries the markers as data; scanning it would
+                // forbid the detector's own source (the trap `tray.rs`
+                // avoids by stripping comments before its search).
+                if path.file_name().is_some_and(|n| n == "encoding.rs") {
+                    continue;
+                }
+                if std::fs::read_to_string(&path).is_ok_and(|text| has_mojibake(&text)) {
+                    bad.push(path.display().to_string());
                 }
             }
         }

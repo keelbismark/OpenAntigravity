@@ -19,7 +19,12 @@ pub(super) struct Answer {
     pub(super) wanted: Instant,
 }
 
-pub(super) static ANSWERS: Mutex<Option<HashMap<Vec<u8>, Answer>>> = Mutex::new(None);
+pub type WireAnswer = (Vec<u8>, &'static str, Verdict);
+pub type AddrAnswer = (Vec<Ipv4Addr>, &'static str, Verdict);
+type AnswerCache = HashMap<Vec<u8>, Answer>;
+type ServedMap = HashMap<String, (Verdict, Instant)>;
+
+pub(super) static ANSWERS: Mutex<Option<AnswerCache>> = Mutex::new(None);
 
 pub(super) static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
@@ -71,7 +76,7 @@ pub(super) fn cached_answer(
     query: &[u8],
     stale: bool,
     from_client: bool,
-) -> Option<(Vec<u8>, &'static str, Verdict)> {
+) -> Option<WireAnswer> {
     let key = answer_key(query)?;
     let mut guard = ANSWERS.lock().ok()?;
     let hit = guard.as_mut()?.get_mut(&key)?;
@@ -211,7 +216,7 @@ pub fn substitution_forced_for() -> Option<Duration> {
         .and_then(|until| until.checked_duration_since(Instant::now()))
 }
 
-static SERVED: Mutex<Option<HashMap<String, (Verdict, Instant)>>> = Mutex::new(None);
+static SERVED: Mutex<Option<ServedMap>> = Mutex::new(None);
 const SERVED_TTL: Duration = Duration::from_secs(10 * 60);
 
 pub(super) fn note_served(name: &str, verdict: Verdict) {
@@ -261,7 +266,7 @@ pub fn forget_names(names: &[&str]) {
 fn resolve_through_tunnel(
     query: &[u8],
     from_client: bool,
-) -> Option<(Vec<u8>, &'static str, Verdict)> {
+) -> Option<WireAnswer> {
     for server in REFERENCE_V4 {
         let Ok(ip) = server.parse::<Ipv4Addr>() else {
             continue;
@@ -280,13 +285,13 @@ fn resolve_through_tunnel(
     None
 }
 
-pub fn resolve_best(query: &[u8], if_index: u32) -> Option<(Vec<u8>, &'static str, Verdict)> {
+pub fn resolve_best(query: &[u8], if_index: u32) -> Option<WireAnswer> {
     let hit = cached_answer(query, false, true).or_else(|| resolve_upstream(query, if_index, true));
     note_served_a(query, &hit);
     hit
 }
 
-pub(super) fn note_served_a(query: &[u8], hit: &Option<(Vec<u8>, &'static str, Verdict)>) {
+pub(super) fn note_served_a(query: &[u8], hit: &Option<WireAnswer>) {
     if dns_client::question_type(query) != Some(QTYPE_A) {
         return;
     }
@@ -295,7 +300,7 @@ pub(super) fn note_served_a(query: &[u8], hit: &Option<(Vec<u8>, &'static str, V
     }
 }
 
-pub fn refresh(query: &[u8], if_index: u32) -> Option<(Vec<u8>, &'static str, Verdict)> {
+pub fn refresh(query: &[u8], if_index: u32) -> Option<WireAnswer> {
     let hit = resolve_upstream(query, if_index, false);
     note_served_a(query, &hit);
     hit
@@ -305,7 +310,7 @@ fn resolve_upstream(
     query: &[u8],
     if_index: u32,
     from_client: bool,
-) -> Option<(Vec<u8>, &'static str, Verdict)> {
+) -> Option<WireAnswer> {
     let qtype = dns_client::question_type(query).unwrap_or(0);
     let name = dns_client::question_name(query).unwrap_or_default();
     let key = (name, qtype);
@@ -499,7 +504,7 @@ pub(super) fn prefer_substituted(
     query: &[u8],
     from_client: bool,
     fresh: (Vec<u8>, &'static str, Verdict),
-) -> Option<(Vec<u8>, &'static str, Verdict)> {
+) -> Option<WireAnswer> {
     if fresh.2 == Verdict::Substituted {
         return Some(fresh);
     }
@@ -535,7 +540,7 @@ pub fn substituting_addrs(name: &str, if_index: u32) -> Vec<&'static str> {
     out
 }
 
-pub fn resolve_a_best(name: &str, if_index: u32) -> Option<(Vec<Ipv4Addr>, &'static str, Verdict)> {
+pub fn resolve_a_best(name: &str, if_index: u32) -> Option<AddrAnswer> {
     let query = dns_client::build_query(name, 0x5A5A);
     let (reply, provider, verdict) = resolve_best(&query, if_index)?;
     let addrs: Vec<Ipv4Addr> = dns_client::answer_addrs(&reply)

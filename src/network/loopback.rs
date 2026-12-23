@@ -40,9 +40,10 @@ use std::time::{Duration, Instant};
 /// A single listener serves both hosts: the client's TLS ClientHello carries the
 /// real SNI end-to-end (the door never terminates TLS), so the upstream proxy
 /// reaches the correct Google endpoint regardless of which name we CONNECT with.
-pub const HOSTS: [(&str, Ipv4Addr); 3] = [
+pub const HOSTS: [(&str, Ipv4Addr); 4] = [
     ("cloudcode-pa.googleapis.com", Ipv4Addr::LOCALHOST),
     ("daily-cloudcode-pa.googleapis.com", Ipv4Addr::LOCALHOST),
+    ("cloudcode-daily.pa.googleapis.com", Ipv4Addr::LOCALHOST),
     // AICode config at sign-in/voice, gated with 403 from a blocked region.
     ("aicode.googleapis.com", Ipv4Addr::LOCALHOST),
 ];
@@ -212,21 +213,7 @@ pub fn run() -> Result<(), String> {
                     // Diagnostic (throttled to once per 10 s): showing that we
                     // yielded to a live owner and who it is pinpoints a takeover
                     // race against the client's refused timestamp.
-                    {
-                        static LAST_YIELD: std::sync::atomic::AtomicU64 =
-                            std::sync::atomic::AtomicU64::new(0);
-                        let now = crate::gate::now_unix();
-                        let last = LAST_YIELD.load(Ordering::Relaxed);
-                        if now.saturating_sub(last) >= 10 {
-                            LAST_YIELD.store(now, Ordering::Relaxed);
-                            let owner = fs::read_to_string(door_path()).unwrap_or_default();
-                            crate::dns_forwarder::log_proxy(&format!(
-                                "ДВЕРЬ: уступаю bind живой записи pid={} (я={}), claim={owner}",
-                                std::process::id(),
-                                std::process::id()
-                            ));
-                        }
-                    }
+                    log_door_yield_throttled();
                     thread::sleep(DOOR_TAKEOVER_POLL);
                     continue;
                 }
@@ -311,8 +298,10 @@ pub fn run() -> Result<(), String> {
 /// One listener on the shared loopback address serves both gate hosts. They
 /// now share `127.0.0.1`, so binding each entry of HOSTS would try the same
 /// address twice; bind the distinct addresses only.
+type BoundListener = (&'static str, TcpListener);
+
 #[allow(clippy::result_large_err)]
-fn bind_all() -> Result<Vec<(&'static str, TcpListener)>, crate::gate::Blocker> {
+fn bind_all() -> Result<Vec<BoundListener>, crate::gate::Blocker> {
     let mut listeners = Vec::new();
     let mut bound: Vec<Ipv4Addr> = Vec::new();
     for (host, ip) in HOSTS {
@@ -428,6 +417,22 @@ fn status_is_200(head: &[u8]) -> bool {
     let line = head.split(|b| *b == b'\n').next().unwrap_or_default();
     let text = String::from_utf8_lossy(line);
     text.split_whitespace().nth(1) == Some("200")
+}
+
+fn log_door_yield_throttled() {
+    static LAST_YIELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = crate::gate::now_unix();
+    let last = LAST_YIELD.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < 10 {
+        return;
+    }
+    LAST_YIELD.store(now, Ordering::Relaxed);
+    let owner = fs::read_to_string(door_path()).unwrap_or_default();
+    crate::dns_forwarder::log_proxy(&format!(
+        "ДВЕРЬ: уступаю bind живой записи pid={} (я={}), claim={owner}",
+        std::process::id(),
+        std::process::id()
+    ));
 }
 
 #[cfg(test)]

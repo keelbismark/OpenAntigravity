@@ -752,7 +752,7 @@ fn current_env_in(name: &str, scope: &str) -> Option<String> {
 /// and "may we take it off" - a value naming the old port is still ours to
 /// remove, never a foreign proxy to stand aside for. "Is it ours *and still
 /// current*" is `is_our_proxy_value`.
-fn is_ours_on_any_port(value: &str, url: &str) -> bool {
+pub(crate) fn is_ours_on_any_port(value: &str, url: &str) -> bool {
     is_our_proxy_value(value, url) || is_our_proxy_value(value, &crate::proxy::default_url())
 }
 

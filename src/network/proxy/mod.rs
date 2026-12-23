@@ -38,10 +38,13 @@ use crate::utils::no_window;
 // a certificate an older version installed. Measurements: kb/dns.md.
 
 mod ports;
+mod quarantine;
+mod stall_ladder;
 pub use ports::{
     candidate_ports, candidate_ports_from, listener_answers, our_listener_port,
     our_listener_port_in, port, url_at, wait_for_our_listener, DEFAULT_PORT, LISTEN_IP,
 };
+pub use stall_ladder::MAX_CONNECTIONS;
 pub(crate) use ports::listen_addr;
 #[cfg(test)]
 use ports::{answers_at, wait_at};
@@ -263,11 +266,13 @@ fn is_local_host(host: &str) -> bool {
 /// Lives here rather than in the private relay module because it is policy, not
 /// method: every route has to agree on which hosts it applies to, and a second
 /// copy of a list like this drifts.
+/// Reuses `crate::dns::core_namespaces()` as the single source of truth so
+/// NRPT, loopback door, and proxy routing can never drift apart.
 pub fn is_gate_host(host: &str) -> bool {
     let h = host.trim_end_matches('.').to_ascii_lowercase();
-    h == "cloudcode-pa.googleapis.com"
-        || h == "daily-cloudcode-pa.googleapis.com"
-        || h == "aicode.googleapis.com"
+    crate::dns::core_namespaces()
+        .iter()
+        .any(|ns| h == *ns)
 }
 
 /// Sends a gate host through the user's own proxy, when they gave us one and it
@@ -359,7 +364,14 @@ const TUNNEL_OPEN_BUDGET: Duration = Duration::from_secs(10);
 /// the next route (I35). The old shape connected with the OS default timeout
 /// and answered 502, which cost a client 21 s per dead address and then nothing.
 fn try_direct(mut client: TcpStream, host: &str, port: u16) -> Result<(), TcpStream> {
-    let upstream = match connect_gate_direct(host, port, DIRECT_OPEN_BUDGET) {
+    let (addrs, pin) = match gate_direct_addrs(host, port) {
+        Ok(pair) => pair,
+        Err(why) => {
+            crate::dns_forwarder::log_proxy(&format!("напрямую {}: {}", host, why));
+            return Err(client);
+        }
+    };
+    let mut upstream = match connect_addrs(addrs.clone(), DIRECT_OPEN_BUDGET, pin) {
         Ok(sock) => sock,
         Err(why) => {
             crate::dns_forwarder::log_proxy(&format!("напрямую {}: {}", host, why));
@@ -370,6 +382,34 @@ fn try_direct(mut client: TcpStream, host: &str, port: u16) -> Result<(), TcpStr
         return Ok(());
     }
     routes::note_used(routes::Kind::Direct);
+    if addrs.len() > 1 {
+        let first = stall_ladder::read_first_payload(&mut client);
+        client.set_read_timeout(None).ok();
+        match first {
+            Ok(stall_ladder::FirstPayload::Closed) => return Ok(()),
+            Ok(stall_ladder::FirstPayload::Slow) => {
+                splice(client, upstream);
+                return Ok(());
+            }
+            Ok(stall_ladder::FirstPayload::Payload(payload)) => {
+                if !stall_ladder::is_complete_tls(&payload) {
+                    if upstream.write_all(&payload).is_ok() {
+                        splice(client, upstream);
+                    }
+                    return Ok(());
+                }
+                if let Some((winner, answered)) =
+                    stall_ladder::race_hello(upstream, &addrs, pin, &payload)
+                {
+                    if client.write_all(&answered).is_ok() {
+                        splice(client, winner);
+                    }
+                }
+                return Ok(());
+            }
+            Err(_) => return Ok(()),
+        }
+    }
     splice(client, upstream);
     Ok(())
 }
@@ -403,10 +443,11 @@ fn gate_direct_addrs(host: &str, port: u16) -> Result<(Vec<std::net::SocketAddr>
         } else {
             if_index
         };
-    let addrs = addrs
+    let mut addrs: Vec<std::net::SocketAddr> = addrs
         .into_iter()
         .map(|a| std::net::SocketAddr::from((a, port)))
         .collect();
+    quarantine::deprioritize(&mut addrs);
     Ok((addrs, pin))
 }
 
@@ -1341,10 +1382,27 @@ pub fn run(if_index: u32) -> Result<(), String> {
     // put in a trust store, and a client that never points at this port never
     // notices it is here.
 
+    static ACTIVE_CONNECTIONS: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
     loop {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            thread::spawn(move || serve(stream, if_index));
+            let Some(slot) = stall_ladder::SlotGuard::try_acquire(&ACTIVE_CONNECTIONS) else {
+                stall_ladder::reject_overloaded(stream);
+                continue;
+            };
+            let spawned = thread::Builder::new()
+                .name("oag-proxy".to_owned())
+                .spawn(move || {
+                    let _slot = slot;
+                    serve(stream, if_index);
+                });
+            if spawned.is_err() {
+                crate::dns_forwarder::log_proxy(
+                    "не удалось запустить поток прокси; соединение закрыто",
+                );
+            }
         }
         crate::dns_forwarder::log_proxy("слушатель локального прокси завершился — пересоздание сокета");
         PROXY_BOUND.store(false, std::sync::atomic::Ordering::Relaxed);

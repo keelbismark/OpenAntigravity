@@ -41,6 +41,7 @@ use rustls::ClientConnection;
 use serde::{Deserialize, Serialize};
 
 mod http;
+pub mod signature;
 use http::*;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -117,6 +118,15 @@ pub struct UpdateInfo {
     /// Expected SHA-256 hash for Windows download.
     #[serde(default)]
     pub sha256_windows: Option<String>,
+    /// Expected SHA-256 hash for Windows setup installer.
+    #[serde(default)]
+    pub sha256_windows_setup: Option<String>,
+    /// Archive for macOS builds.
+    #[serde(default)]
+    pub url_macos: Option<String>,
+    /// Expected SHA-256 hash for macOS archive.
+    #[serde(default)]
+    pub sha256_macos: Option<String>,
     /// Expected SHA-256 hash for Linux download.
     #[serde(default)]
     pub sha256_linux: Option<String>,
@@ -147,7 +157,11 @@ impl UpdateInfo {
         {
             self.sha256_windows.as_deref().or(self.sha256.as_deref())
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        {
+            self.sha256_macos.as_deref().or(self.sha256.as_deref())
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             if std::env::var("APPIMAGE").is_ok() && self.sha256_appimage.is_some() {
                 self.sha256_appimage.as_deref()
@@ -279,6 +293,20 @@ pub fn fetch_update_info() -> Result<UpdateInfo, String> {
         let (status, location, body) = http_request(&current)?;
         match status {
             200 => {
+                if let Some(pubkey_hex) = signature::configured_pubkey_hex() {
+                    let sig_url = if let Some((base, q)) = url.split_once('?') {
+                        format!("{base}.sig?{q}")
+                    } else {
+                        format!("{url}.sig")
+                    };
+                    let sig_parsed = parse_url(&sig_url)?;
+                    let (sig_status, _, sig_body) = http_request(&sig_parsed)?;
+                    if sig_status != 200 {
+                        return Err(format!("не удалось получить подпись version.json.sig (HTTP {sig_status})"));
+                    }
+                    let sig_hex = String::from_utf8_lossy(&sig_body);
+                    signature::verify_ed25519_hex(&body, pubkey_hex, &sig_hex)?;
+                }
                 let info: UpdateInfo = serde_json::from_slice(&body).map_err(|e| {
                     format!(
                         "failed to parse version.json ({}): {}",
@@ -381,19 +409,8 @@ pub fn check_update_cached(force: bool) -> Result<Option<UpdateInfo>, String> {
 
     let path = cache_path();
     if !force {
-        if let Ok(data) = fs::read_to_string(&path) {
-            if let Ok(cached) = serde_json::from_str::<CachedCheck>(&data) {
-                if cached.url == url && now_unix >= cached.checked_at_unix {
-                    let elapsed = Duration::from_secs(now_unix - cached.checked_at_unix);
-                    if elapsed < CACHE_FRESH_TTL {
-                        return if cached.info.is_newer_than_current() {
-                            Ok(Some(cached.info))
-                        } else {
-                            Ok(None)
-                        };
-                    }
-                }
-            }
+        if let Some(cached) = load_fresh_cache(&path, &url, now_unix) {
+            return Ok(cached.is_newer_than_current().then_some(cached));
         }
     }
 
@@ -739,27 +756,29 @@ pub fn download_file(
     Err(format!("слишком много перенаправлений (>{MAX_REDIRECTS})"))
 }
 
+fn is_update_binary(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        name == "open_antigravity" || name.ends_with(".AppImage")
+    }
+}
+
 fn collect_binaries(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                #[cfg(target_os = "windows")]
-                {
-                    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
-                        out.push(path);
-                    }
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    if name == "open_antigravity" || name.ends_with(".AppImage") {
-                        out.push(path);
-                    }
-                }
-            } else if path.is_dir() {
-                collect_binaries(&path, out);
-            }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_binaries(&path, out);
+        } else if path.is_file() && is_update_binary(&path) {
+            out.push(path);
         }
     }
 }
@@ -813,11 +832,12 @@ pub fn compute_file_sha256(path: &std::path::Path) -> Result<String, String> {
     Ok(format!("{:x}", result))
 }
 
-/// Verifies that `path` has the expected SHA-256 checksum.
+/// Verifies that `path` matches a non-empty 64-char hex SHA-256 checksum.
+/// Fails closed if the expected hash is missing, empty, or malformed.
 pub fn verify_file_sha256(path: &std::path::Path, expected_hex: &str) -> Result<(), String> {
     let clean_expected = expected_hex.trim().to_ascii_lowercase();
-    if clean_expected.is_empty() {
-        return Ok(());
+    if clean_expected.len() != 64 || !clean_expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("отсутствует или некорректна контрольная сумма SHA-256".to_string());
     }
     let actual = compute_file_sha256(path)?;
     if actual == clean_expected {
@@ -830,21 +850,148 @@ pub fn verify_file_sha256(path: &std::path::Path, expected_hex: &str) -> Result<
     }
 }
 
+struct StagingDir {
+    path: PathBuf,
+}
+
+impl StagingDir {
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn staging_suffix() -> u64 {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut mixed = (nanos as u64)
+        ^ ((nanos >> 64) as u64).rotate_left(17)
+        ^ ((std::process::id() as u64) << 32)
+        ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed ^= mixed >> 33;
+    mixed = mixed.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    mixed ^= mixed >> 33;
+    mixed
+}
+
+fn create_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(path)
+    }
+}
+
+/// Creates a uniquely named staging directory (`0700` on Unix) so shared
+/// `/tmp` names cannot be pre-created or symlinked by another local user.
+fn create_staging_dir(prefix: &str) -> Result<StagingDir, String> {
+    let base = std::env::temp_dir();
+    let seed = staging_suffix();
+    for attempt in 0..16_u64 {
+        let suffix = seed
+            .wrapping_add(attempt.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+            .rotate_left((attempt as u32).wrapping_mul(7));
+        let path = base.join(format!("{prefix}{suffix:016x}"));
+        match create_private_dir(&path) {
+            Ok(()) => return Ok(StagingDir { path }),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("не удалось создать временную папку: {e}")),
+        }
+    }
+    Err("не удалось подобрать уникальное имя временной папки".to_string())
+}
+
+fn load_fresh_cache(path: &std::path::Path, url: &str, now_unix: u64) -> Option<UpdateInfo> {
+    let data = fs::read_to_string(path).ok()?;
+    let cached = serde_json::from_str::<CachedCheck>(&data).ok()?;
+    if cached.url != url || now_unix < cached.checked_at_unix {
+        return None;
+    }
+    let elapsed = Duration::from_secs(now_unix - cached.checked_at_unix);
+    (elapsed < CACHE_FRESH_TTL).then_some(cached.info)
+}
+
+fn sweep_stale_update_dirs(temp: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(temp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_stale_dir = path.is_dir()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| name.starts_with("oag_update_"));
+        if is_stale_dir {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+fn sweep_stale_old_exes(current_exe: &std::path::Path) {
+    let Some(parent) = current_exe.parent() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_old = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.starts_with("OpenAntigravity") && name.contains(".old"));
+        if is_old {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+fn replace_exe_in_place(new_exe: &std::path::Path, current_exe: &std::path::Path, old_exe: &std::path::Path) -> bool {
+    for _ in 0..15 {
+        if fs::rename(current_exe, old_exe).is_err() {
+            std::thread::sleep(Duration::from_millis(150));
+            continue;
+        }
+        let mut copied = false;
+        for _ in 0..10 {
+            if fs::copy(new_exe, current_exe).is_ok() {
+                copied = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if copied {
+            let _ = fs::remove_file(old_exe);
+            if let Some(parent) = new_exe.parent() {
+                if parent.starts_with(std::env::temp_dir()) {
+                    let _ = fs::remove_dir_all(parent);
+                }
+            }
+            return true;
+        }
+        let _ = fs::rename(old_exe, current_exe);
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    false
+}
+
 /// Extracts update archive and returns path to the extracted binary.
 pub fn extract_and_apply_update(archive_path: &std::path::Path) -> Result<PathBuf, String> {
     let temp = std::env::temp_dir();
-    if let Ok(entries) = fs::read_dir(&temp) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.starts_with("oag_update_") {
-                        let _ = fs::remove_dir_all(&path);
-                    }
-                }
-            }
-        }
-    }
+    sweep_stale_update_dirs(&temp);
 
     let extract_dir = temp.join(format!("oag_update_{}", std::process::id()));
     if extract_dir.exists() {
@@ -857,22 +1004,21 @@ pub fn extract_and_apply_update(archive_path: &std::path::Path) -> Result<PathBu
     {
         let mut tar_cmd = std::process::Command::new("tar");
         tar_cmd.arg("-xf").arg(archive_path).arg("-C").arg(&extract_dir);
-        crate::utils::no_window(&mut tar_cmd);
-        let tar_ok = tar_cmd.status().map(|s| s.success()).unwrap_or(false);
+        let tar_ok = crate::utils::bounded_output(
+            crate::utils::no_window(&mut tar_cmd),
+            Duration::from_secs(60),
+        )
+        .is_some_and(|o| o.status.success());
 
         if !tar_ok {
+            let escaped_archive = archive_path.display().to_string().replace('\'', "''");
+            let escaped_dest = extract_dir.display().to_string().replace('\'', "''");
             let ps_script = format!(
-                "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-                archive_path.display(),
-                extract_dir.display()
+                "Expand-Archive -Path '{escaped_archive}' -DestinationPath '{escaped_dest}' -Force"
             );
-            let mut ps_cmd = std::process::Command::new("powershell");
-            ps_cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script]);
-            crate::utils::no_window(&mut ps_cmd);
-            let ps_status = ps_cmd
-                .status()
-                .map_err(|e| format!("ошибка распаковки PowerShell: {e}"))?;
-            if !ps_status.success() {
+            let ps_ok = crate::utils::powershell_within(&ps_script, Duration::from_secs(60))
+                .is_some_and(|o| o.status.success());
+            if !ps_ok {
                 return Err("не удалось распаковать архив обновления".to_string());
             }
         }
@@ -880,14 +1026,15 @@ pub fn extract_and_apply_update(archive_path: &std::path::Path) -> Result<PathBu
 
     #[cfg(not(target_os = "windows"))]
     {
-        let tar_status = std::process::Command::new("tar")
+        let mut tar_cmd = std::process::Command::new("tar");
+        tar_cmd
             .arg("-xzf")
             .arg(archive_path)
             .arg("-C")
-            .arg(&extract_dir)
-            .status()
-            .map_err(|e| format!("ошибка вызова tar: {e}"))?;
-        if !tar_status.success() {
+            .arg(&extract_dir);
+        let tar_ok = crate::utils::bounded_output(&mut tar_cmd, Duration::from_secs(60))
+            .is_some_and(|o| o.status.success());
+        if !tar_ok {
             return Err("не удалось распаковать архив обновления".to_string());
         }
     }
@@ -941,47 +1088,10 @@ pub fn restart_with_new_binary(new_exe: &std::path::Path) -> Result<(), String> 
         let old_exe = current_exe.with_extension(format!("exe.old.{}", stamp));
 
         // Clean up any stale old files in the directory if possible
-        if let Some(parent) = current_exe.parent() {
-            if let Ok(entries) = fs::read_dir(parent) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        if name.starts_with("OpenAntigravity") && name.contains(".old") {
-                            let _ = fs::remove_file(&path);
-                        }
-                    }
-                }
-            }
-        }
+        sweep_stale_old_exes(&current_exe);
 
         // 3. Retry loop for in-place replacement (handles brief AV scans or lock releases)
-        let mut in_place_ok = false;
-        for _ in 0..15 {
-            if fs::rename(&current_exe, &old_exe).is_ok() {
-                let mut copied = false;
-                for _ in 0..10 {
-                    if fs::copy(new_exe, &current_exe).is_ok() {
-                        copied = true;
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                if copied {
-                    let _ = fs::remove_file(&old_exe);
-                    if let Some(parent) = new_exe.parent() {
-                        let temp = std::env::temp_dir();
-                        if parent.starts_with(&temp) {
-                            let _ = fs::remove_dir_all(parent);
-                        }
-                    }
-                    in_place_ok = true;
-                    break;
-                } else {
-                    let _ = fs::rename(&old_exe, &current_exe);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(150));
-        }
+        let in_place_ok = replace_exe_in_place(new_exe, &current_exe, &old_exe);
 
         if in_place_ok {
             // Reinstall the relay from the new exe before restarting the window,
@@ -1098,18 +1208,7 @@ pub fn run_apply_update_helper(new_exe_str: &str) {
         let old_exe = current_exe.with_extension(format!("exe.old.{}", stamp));
 
         // Clean up any stale old files in the directory if possible
-        if let Some(parent) = current_exe.parent() {
-            if let Ok(entries) = fs::read_dir(parent) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        if name.starts_with("OpenAntigravity") && name.contains(".old") {
-                            let _ = fs::remove_file(&path);
-                        }
-                    }
-                }
-            }
-        }
+        sweep_stale_old_exes(&current_exe);
 
         // 3. Retry loop: up to 30 attempts with 200ms delays (6 seconds total)
         // Handles file locks by antivirus scanners, lingering parent handles, etc.
@@ -1238,7 +1337,14 @@ pub fn perform_auto_update(
         return;
     }
 
-    let temp_dir = std::env::temp_dir();
+    let staging = match create_staging_dir("oag_stage_") {
+        Ok(dir) => dir,
+        Err(e) => {
+            let _ = progress_tx.send(UpdateProgress::Failed(e));
+            wake();
+            return;
+        }
+    };
     let file_name = if url.ends_with(".AppImage") {
         "open_antigravity_update.AppImage"
     } else if url.ends_with(".tar.gz") {
@@ -1246,7 +1352,7 @@ pub fn perform_auto_update(
     } else {
         "open_antigravity_update.zip"
     };
-    let archive_path = temp_dir.join(file_name);
+    let archive_path = staging.path().join(file_name);
 
     let tx_clone = progress_tx.clone();
     let wake_cb = wake.clone();
@@ -1282,20 +1388,32 @@ pub fn perform_auto_update(
         return;
     }
 
-    // Verify SHA-256 checksum if provided by the update feed
-    if let Some(expected_hash) = info.expected_sha256() {
-        let _ = progress_tx.send(UpdateProgress::Verifying);
+    // Fail closed: never install an update binary unless the feed supplies a valid SHA-256.
+    let Some(expected_hash) = info.expected_sha256() else {
+        let _ = progress_tx.send(UpdateProgress::Failed(
+            "Обновление отклонено: фид не содержит контрольную сумму SHA-256.".to_string(),
+        ));
         wake();
-        if let Err(e) = verify_file_sha256(&archive_path, expected_hash) {
-            let _ = fs::remove_file(&archive_path);
-            let _ = progress_tx.send(UpdateProgress::Failed(format!("Ошибка проверки целостности: {e}")));
-            wake();
-            return;
-        }
+        return;
+    };
+    let _ = progress_tx.send(UpdateProgress::Verifying);
+    wake();
+    if let Err(e) = verify_file_sha256(&archive_path, expected_hash) {
+        let _ = progress_tx.send(UpdateProgress::Failed(format!(
+            "Ошибка проверки целостности: {e}"
+        )));
+        wake();
+        return;
     }
 
     let new_binary = if url.ends_with(".AppImage") {
-        archive_path
+        let dest = std::env::temp_dir().join(format!("oag_appimage_{:016x}.AppImage", staging_suffix()));
+        if let Err(e) = fs::rename(&archive_path, &dest).or_else(|_| fs::copy(&archive_path, &dest).map(|_| ())) {
+            let _ = progress_tx.send(UpdateProgress::Failed(format!("Ошибка подготовки AppImage: {e}")));
+            wake();
+            return;
+        }
+        dest
     } else {
         let _ = progress_tx.send(UpdateProgress::Extracting);
         wake();

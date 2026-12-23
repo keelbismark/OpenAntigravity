@@ -6,8 +6,15 @@
     fn aicode_is_a_gate_host() {
         assert!(is_gate_host("aicode.googleapis.com"));
         assert!(is_gate_host("AICODE.GOOGLEAPIS.COM."));
+        assert!(is_gate_host("cloudcode-daily.pa.googleapis.com"));
+        assert!(is_gate_host("CLOUDCODE-DAILY.PA.GOOGLEAPIS.COM."));
+        assert_eq!(
+            crate::loopback::answer_for("cloudcode-daily.pa.googleapis.com"),
+            crate::loopback::answer_for("cloudcode-pa.googleapis.com")
+        );
         assert!(!is_gate_host("storage.googleapis.com"));
         assert!(!is_gate_host("aicode.googleapis.com.evil.example"));
+        assert!(!is_gate_host("cloudcode-daily.pa.googleapis.com.evil.example"));
     }
 
     /// Live: what the direct route would dial for each gate host - on Linux the
@@ -329,8 +336,23 @@
     /// P26: a port another program listens on is left at once - no fifteen
     /// seconds of retries for a holder that will not leave - and the proxy
     /// takes the next one, which becomes the port everything names.
+    ///
+    /// Windows-only: `portcheck::Cause::another_port_helps()` intentionally
+    /// returns `false` on Linux because nothing rewrites `environment.d` there.
     #[test]
+    #[cfg(windows)]
     fn a_held_port_moves_the_proxy_to_the_next_one_at_once() {
+        static PORT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        struct RestorePort(u16);
+        impl Drop for RestorePort {
+            fn drop(&mut self) {
+                super::ports::PORT.store(self.0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let _lock = PORT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = RestorePort(
+            super::ports::PORT.load(std::sync::atomic::Ordering::Relaxed),
+        );
         let holder = TcpListener::bind("127.0.0.1:0").unwrap();
         let held = holder.local_addr().unwrap().port();
         let free = TcpListener::bind("127.0.0.1:0")

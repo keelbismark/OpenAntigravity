@@ -1,7 +1,4 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,9 +11,23 @@ use crate::loopback;
 use crate::ls_log;
 use crate::net;
 use crate::proxy;
-use crate::resolvers::{self, Verdict};
+use crate::resolvers;
+#[cfg(test)]
+use crate::resolvers::Verdict;
 use crate::routes;
 use crate::upstream;
+
+mod forward_pool;
+mod logging;
+mod rotation;
+
+use logging::{log, verdict_tag};
+pub use logging::{
+    installed_version, log_dir, log_fatal, log_path, log_proxy, log_race, record_version,
+    version_path,
+};
+#[cfg(test)]
+use logging::{collapse_repeat, parse_version, REPEAT_RUN};
 
 // A loopback DNS relay, so the answers stay fresh.
 //
@@ -173,18 +184,6 @@ pub fn detach_console() {
 #[cfg(not(target_os = "windows"))]
 pub fn detach_console() {}
 
-/// Log prefix for what the answer turned out to be. `substituted` is the only
-/// one that means the region gate is actually being defeated for that name;
-/// `PASSTHROUGH` shouts because it is the failure the old `ok` used to hide.
-fn verdict_tag(v: Verdict) -> &'static str {
-    match v {
-        Verdict::Substituted => "substituted",
-        Verdict::Sibling => "sibling",
-        Verdict::Passthrough => "PASSTHROUGH",
-        Verdict::Unknown => "ok",
-    }
-}
-
 /// How long a *detected* interface is trusted. Long on purpose: detection
 /// shells out to PowerShell, and an interface that dies is caught by
 /// `invalidate_interface()` on the first failed relay, so re-probing on a timer
@@ -204,7 +203,6 @@ const EGRESS_RETRY: Duration = Duration::from_secs(30);
 /// seconds because being late merely means a few minutes of the old, slightly
 /// longer route; it breaks nothing.
 const VPN_CHECK_EVERY: Duration = Duration::from_secs(4 * 60);
-const LOG_LIMIT_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Copy)]
 struct CachedEgress {
@@ -217,179 +215,6 @@ struct CachedEgress {
 /// Last detected egress, the OS default-route interface at that moment, when it
 /// was learned, and how long that answer is good for.
 static EGRESS_CACHE: Mutex<Option<CachedEgress>> = Mutex::new(None);
-
-/// Журнал и всё состояние. В портативном режиме — `data\` рядом с exe (флешка);
-/// в обычном — под профилем пользователя, а не рядом с exe: релей работает
-/// без повышения прав, и каталог, куда администратор ставил программу, ему
-/// недоступен на запись.
-#[cfg(target_os = "windows")]
-pub fn log_dir() -> PathBuf {
-    if let Some(dir) = crate::portable::data_dir() {
-        return dir;
-    }
-    crate::portable::system_data_dir()
-}
-
-/// Портативный режим приоритетен и на Linux: всё состояние — рядом с exe,
-/// обычный путь — XDG (`~/.local/share/openantigravity`).
-#[cfg(not(target_os = "windows"))]
-pub fn log_dir() -> PathBuf {
-    if let Some(dir) = crate::portable::data_dir() {
-        return dir;
-    }
-    crate::portable::system_data_dir()
-}
-
-pub fn log_path() -> PathBuf {
-    log_dir().join("forwarder.log")
-}
-
-pub fn version_path() -> PathBuf {
-    log_dir().join(VERSION_FILE)
-}
-
-/// Records which relay generation is in place. Called both by the installer and
-/// by the relay itself at startup: the installer's write is what makes the
-/// answer correct the moment an upgrade finishes, and the relay's write is what
-/// keeps it honest if the exe ever gets there some other way.
-pub fn record_version() {
-    if let Some(dir) = version_path().parent() {
-        fs::create_dir_all(dir).ok();
-    }
-    fs::write(version_path(), RELAY_VERSION.to_string()).ok();
-}
-
-/// The relay generation currently installed. `0` for a relay old enough not to
-/// have written one - which is exactly the case worth reporting.
-pub fn installed_version() -> u32 {
-    parse_version(fs::read_to_string(version_path()).ok().as_deref())
-}
-
-/// Anything unreadable counts as the oldest possible relay: the file is written
-/// by us and never edited, so a value that will not parse means something else
-/// wrote it, and "reinstall" is the right answer to that too.
-fn parse_version(raw: Option<&str>) -> u32 {
-    raw.and_then(|s| s.trim().parse().ok()).unwrap_or(0)
-}
-
-/// Local wall-clock `HH:MM:SS` for a log line.
-///
-/// Local, not UTC: the only reader is a user comparing the log against the moment
-/// their editor showed an error, and asking them to do timezone arithmetic on a
-/// bug report is how a report becomes useless. Empty where there is no local
-/// clock to read (`utils::local_clock`), which costs a stamp rather than a line.
-fn stamp() -> String {
-    crate::utils::local_clock().map_or_else(String::new, |c| c.hms())
-}
-
-/// Best-effort logging: a background process with no console is otherwise
-/// impossible to diagnose. Truncated rather than rotated - nothing here is
-/// worth keeping across sessions.
-///
-/// Every line is stamped. Without it a log says what happened but never *when*,
-/// so a torn connection cannot be lined up against the error the user saw - which
-/// is precisely the question a bug report asks.
-fn log(line: &str) {
-    // Never from a test. The file is the *installed* relay's log, and a unit test
-    // exercising `health` or `routes` used to append lines like «тест отложен на
-    // 5 мин» to it on the developer's machine - which the window's «Сохранить
-    // отчёт» now puts in a support file (G18's other half).
-    if cfg!(test) {
-        return;
-    }
-    let (note, write_line) = collapse_repeat(line);
-    if note.is_none() && !write_line {
-        return;
-    }
-    let path = log_path();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).ok();
-    }
-    let _ = crate::utils::rotate_log_file(&path, LOG_LIMIT_BYTES);
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
-        // One write per line. `writeln!` with arguments issues a write per
-        // piece, and an append is atomic only per write, so two threads (or two
-        // processes) logging at once interleaved into lines like
-        // «16:48:2616:48:26 PASSTHROUGH … PASSTHROUGH …» - seen in reports from
-        // both platforms.
-        let at = stamp();
-        let mut entry = String::new();
-        if let Some(note) = note {
-            entry.push_str(&format!("{} {}\n", at, note));
-        }
-        if write_line {
-            entry.push_str(&format!("{} {}\n", at, line));
-        }
-        f.write_all(entry.as_bytes()).ok();
-    }
-}
-
-/// How long a line has to repeat within to be counted rather than written.
-const REPEAT_WINDOW: Duration = Duration::from_secs(30);
-/// …and how many repeats are counted before the tally is written anyway, so a
-/// problem repeating forever is never silent.
-const REPEAT_RUN: u32 = 50;
-
-/// Collapses a run of one identical line into a count.
-///
-/// The log holds 64 KB and the report shows its last 60 lines, so a burst of
-/// one message costs exactly the minutes a report is about: a field report
-/// (2026-09-21) spent fifteen of its sixty visible lines on the same
-/// «напрямую …: имя не разрешается» inside a single second, and the route
-/// switch that followed was off the top of it.
-///
-/// Returns the tally line to write first, if any, and whether `line` itself is
-/// written. The *first* of a run always goes out at once - the news is that it
-/// happened, and a delayed first line is a log that lies about when.
-fn collapse_repeat(line: &str) -> (Option<String>, bool) {
-    static RUN: Mutex<Option<(String, u32, Instant)>> = Mutex::new(None);
-    let tally = |n: u32| format!("↑ то же самое ещё {} раз", n);
-    let Ok(mut g) = RUN.lock() else {
-        return (None, true);
-    };
-    let same = g
-        .as_ref()
-        .is_some_and(|(prev, _, at)| prev == line && at.elapsed() < REPEAT_WINDOW);
-    if same {
-        let mut flush = None;
-        if let Some((_, n, at)) = g.as_mut() {
-            *n += 1;
-            *at = Instant::now();
-            if *n >= REPEAT_RUN {
-                flush = Some(tally(*n));
-                *n = 0;
-            }
-        }
-        return (flush, false);
-    }
-    let held = g.as_ref().map_or(0, |(_, n, _)| *n);
-    *g = Some((line.to_string(), 0, Instant::now()));
-    ((held > 0).then(|| tally(held)), true)
-}
-
-/// The only way a failed start can be reported: the console is gone by then.
-pub fn log_fatal(message: &str) {
-    log(&format!("fatal: {}", message));
-}
-
-/// The proxy shares the relay's log - it runs in the same process, and one file
-/// is what makes a resolve and the connection that followed it readable together.
-pub fn log_proxy(message: &str) {
-    log(&format!("proxy        {}", message));
-}
-
-/// Who answered a race that produced no substitution, and whether a reference
-/// was available to judge it. Only logged on that path: it is the one where the
-/// interesting question is which provider was missing, and it is rare enough
-/// that a line per occurrence is affordable.
-pub fn log_race(name: &str, heard: &[&str], had_reference: bool) {
-    log(&format!(
-        "race         {} heard [{}]{}",
-        name,
-        heard.join(", "),
-        if had_reference { "" } else { " (no reference)" }
-    ));
-}
 
 fn invalidate_interface() {
     if let Ok(mut c) = EGRESS_CACHE.lock() {
@@ -455,7 +280,7 @@ fn isp_interface() -> u32 {
 /// list without any error - the query still resolves, just to the genuine
 /// Google address - so every provider is asked at once and compared against a
 /// reference resolver that substitutes nothing. See `resolvers`.
-fn relay(query: &[u8]) -> Option<(Vec<u8>, &'static str, resolvers::Verdict)> {
+fn relay(query: &[u8]) -> Option<resolvers::WireAnswer> {
     let if_index = isp_interface();
     match resolvers::resolve_best(query, if_index) {
         Some(hit) => Some(hit),
@@ -911,6 +736,9 @@ fn on_refusals(count: usize, at: Instant, host: Option<&str>) {
             log_proxy(&connection_note(kind, tunnel, shape));
             match routes::blame(kind) {
                 routes::Blamed::Benched(penalty) => {
+                    if let Some(true) = rotation::trigger_on_refusal("region-400") {
+                        acted.push("выполнена ротация выхода".to_string());
+                    }
                     log_proxy(&format!(
                         "маршрут «{}» нёс region-400 — отложен на {}, его соединения закрыты",
                         kind.label(),
@@ -1343,6 +1171,25 @@ fn serve_dns_forever() -> ! {
 
 /// Answers queries on `sock` until it stops taking them.
 fn serve_queries(sock: &UdpSocket) {
+    let pool = forward_pool::ForwardPool::start(|job| {
+        let name = dns_client::question_name(&job.query).unwrap_or_else(|| "?".to_string());
+        if let Some(reply) = own_answer(&job.query, &name) {
+            job.socket.send_to(&reply, job.peer).ok();
+            return;
+        }
+        match relay(&job.query) {
+            Some((reply, provider, verdict)) => {
+                job.socket.send_to(&reply, job.peer).ok();
+                log(&format!(
+                    "{:<12} {} [{}]",
+                    verdict_tag(verdict),
+                    name,
+                    provider
+                ));
+            }
+            None => log(&format!("fail         {}", name)),
+        }
+    });
     let mut buf = [0u8; 4096];
     let mut misses = 0u32;
     loop {
@@ -1359,40 +1206,21 @@ fn serve_queries(sock: &UdpSocket) {
                 continue;
             }
         };
-        // Anything shorter than a header is not a query worth relaying.
         if n < 12 {
             continue;
         }
-        let query = buf[..n].to_vec();
         let out = match sock.try_clone() {
             Ok(s) => s,
             Err(_) => continue,
         };
-        // One thread per query: the volume is a handful per minute, and a slow
-        // upstream must not stall the queries behind it.
-        thread::spawn(move || {
-            let name = dns_client::question_name(&query).unwrap_or_else(|| "?".to_string());
-            if let Some(reply) = own_answer(&query, &name) {
-                out.send_to(&reply, from).ok();
-                return;
-            }
-            match relay(&query) {
-                Some((reply, provider, verdict)) => {
-                    out.send_to(&reply, from).ok();
-                    // The verdict is the part worth logging: "ok" used to mean
-                    // only that bytes came back, which is precisely what it
-                    // still said while the answers had stopped being
-                    // substituted.
-                    log(&format!(
-                        "{:<12} {} [{}]",
-                        verdict_tag(verdict),
-                        name,
-                        provider
-                    ));
-                }
-                None => log(&format!("fail         {}", name)),
-            }
-        });
+        let job = forward_pool::DnsJob {
+            socket: out,
+            peer: from,
+            query: buf[..n].to_vec(),
+        };
+        if !pool.try_submit(job) {
+            log("drop         очередь DNS-воркеров переполнена");
+        }
     }
 }
 

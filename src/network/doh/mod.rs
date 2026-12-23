@@ -62,7 +62,7 @@ pub struct Endpoint {
     pub addrs: &'static [&'static str],
     /// A live address source, used when it has addresses. The bootstrap list
     /// stays authoritative for tests and whenever the feed has not been read.
-    pub dynamic_addrs: Option<fn() -> Vec<IpAddr>>,
+    pub dynamic_addrs: Option<DynamicAddrSource>,
 }
 
 impl Endpoint {
@@ -155,8 +155,11 @@ fn base_tls_config() -> &'static ClientConfig {
 /// a second per node, with resumption almost never happening.
 ///
 /// A store per address makes the server name mean one machine again.
+type DynamicAddrSource = fn() -> Vec<IpAddr>;
+type PerAddrTlsMap = HashMap<IpAddr, Arc<ClientConfig>>;
+
 fn tls_config(ip: IpAddr) -> Arc<ClientConfig> {
-    static PER_ADDR: OnceLock<Mutex<HashMap<IpAddr, Arc<ClientConfig>>>> = OnceLock::new();
+    static PER_ADDR: OnceLock<Mutex<PerAddrTlsMap>> = OnceLock::new();
     let fresh = || {
         let mut cfg = base_tls_config().clone();
         // The clone copies the `Arc` of the base config's store, so without this
@@ -796,17 +799,17 @@ fn read_reply(
                         return Ok(Answer { body, last: goaway });
                     }
                 }
-                FRAME_HEADERS if id == stream => {
-                    started = true;
+                FRAME_HEADERS if id == stream && flags & FLAG_END_STREAM != 0 => {
                     // A response with no body: nothing to hand back, and saying
                     // so beats returning bytes that will fail to parse as DNS.
-                    if flags & FLAG_END_STREAM != 0 {
-                        return if body.is_empty() {
-                            Err(Fail::Broken(format!("{}: ответ без тела", ip)))
-                        } else {
-                            Ok(Answer { body, last: goaway })
-                        };
-                    }
+                    return if body.is_empty() {
+                        Err(Fail::Broken(format!("{}: ответ без тела", ip)))
+                    } else {
+                        Ok(Answer { body, last: goaway })
+                    };
+                }
+                FRAME_HEADERS if id == stream => {
+                    started = true;
                 }
                 FRAME_RST_STREAM if id == stream => {
                     return Err(Fail::Broken(format!(

@@ -1003,8 +1003,14 @@ mod unix_impl {
     /// The unit file existing is what "enabled" means here (or running in portable mode).
     pub fn is_enabled() -> bool {
         if crate::portable::enabled() {
-            is_running_portable()
-        } else {
+            return is_running_portable();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            return crate::platform::service_macos::plist_path().exists();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
             unit_path().exists()
         }
     }
@@ -1019,8 +1025,19 @@ mod unix_impl {
 
     pub fn is_running() -> bool {
         if crate::portable::enabled() {
-            is_running_portable()
-        } else {
+            return is_running_portable();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            return Command::new("launchctl")
+                .args(["print", &format!("system/{}", crate::platform::service_macos::LABEL)])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
             let active = Command::new("systemctl")
                 .args(["--user", "is-active", "--quiet", UNIT_NAME])
                 .status()
@@ -1050,6 +1067,16 @@ mod unix_impl {
         if crate::portable::enabled() {
             return enable_portable();
         }
+        #[cfg(target_os = "macos")]
+        {
+            let exe = crate::utils::app_executable()?;
+            let exe_str = exe
+                .to_str()
+                .ok_or_else(|| "путь к исполняемому файлу не валидный UTF-8".to_owned())?;
+            return crate::platform::service_macos::install_and_start(exe_str, &[PROXY_FLAG]);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
         let src = crate::utils::app_executable()?;
         let dir = install_dir();
         let exe = installed_exe();
@@ -1124,6 +1151,7 @@ mod unix_impl {
             );
         }
         Ok(())
+        }
     }
 
     /// Whether two files hold the same bytes. Unreadable counts as different, so
@@ -1141,6 +1169,7 @@ mod unix_impl {
 
     pub fn enable() -> Result<(), String> {
         ensure_running()?;
+        #[cfg(not(target_os = "macos"))]
         if !crate::portable::enabled() {
             let _ = systemctl(&["restart", UNIT_NAME]);
         }
@@ -1174,6 +1203,12 @@ mod unix_impl {
             stop_portable();
             return Ok(());
         }
+        #[cfg(target_os = "macos")]
+        {
+            return crate::platform::service_macos::stop_and_remove();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
         systemctl(&["disable", "--now", UNIT_NAME]);
         systemctl(&["disable", "--now", LEGACY_UNIT_NAME]);
         let _ = fs::remove_file(unit_path());
@@ -1188,5 +1223,6 @@ mod unix_impl {
         let _ = fs::remove_file(legacy_dir.join("ag_proxy"));
         let _ = fs::remove_dir(legacy_dir);
         Ok(())
+        }
     }
 }

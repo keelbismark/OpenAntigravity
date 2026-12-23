@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod encoding;
+pub mod live_check;
 pub mod ls_log;
 pub mod ops;
 pub mod portable;

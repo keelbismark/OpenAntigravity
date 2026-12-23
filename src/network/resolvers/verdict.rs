@@ -90,7 +90,9 @@ const LIVENESS_BUDGET_WARM: Duration = Duration::from_millis(2500);
 pub(super) const LIVENESS_TTL_ALIVE: Duration = Duration::from_secs(20);
 const LIVENESS_TTL_DEAD: Duration = Duration::from_secs(60);
 
-static LIVENESS: Mutex<Option<HashMap<IpAddr, (bool, Instant)>>> = Mutex::new(None);
+type LivenessMap = HashMap<IpAddr, (bool, Instant)>;
+
+static LIVENESS: Mutex<Option<LivenessMap>> = Mutex::new(None);
 
 pub(super) fn cached_liveness(addr: &IpAddr) -> Option<bool> {
     let guard = LIVENESS.lock().ok()?;

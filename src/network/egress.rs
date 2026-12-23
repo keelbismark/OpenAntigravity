@@ -298,8 +298,10 @@ const CLIENT_PROCESS_GLOB: &str = "language_server*";
 #[allow(dead_code)]
 const CLIENT_PROBE_LIMIT: Duration = Duration::from_secs(15);
 
+type TcpEstablishedRow = (Ipv4Addr, Ipv4Addr, u16, u32);
+
 fn tally_established_connections(
-    rows: &[(Ipv4Addr, Ipv4Addr, u16, u32)],
+    rows: &[TcpEstablishedRow],
     client_pids: &HashSet<u32>,
     relay_pids: &HashSet<u32>,
     isp_ids: &HashSet<u32>,

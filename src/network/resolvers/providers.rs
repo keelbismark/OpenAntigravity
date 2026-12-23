@@ -149,6 +149,7 @@ pub(super) const PREFERRED_GRACE: Duration = Duration::from_millis(500);
 pub(super) const PREFERRED_NAMES: &[&str] = &[
     "cloudcode-pa.googleapis.com",
     "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-daily.pa.googleapis.com",
     "aicode.googleapis.com",
 ];
 

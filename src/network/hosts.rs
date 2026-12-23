@@ -82,12 +82,14 @@ fn detect_encoding(raw: &[u8]) -> HostsEncoding {
 }
 
 fn decode_utf16(payload: &[u8], from_bytes: fn([u8; 2]) -> u16) -> Result<String, String> {
-    if payload.len() % 2 != 0 {
+    if !payload.len().is_multiple_of(2) {
         return Err("hosts: повреждённая кодировка UTF-16 (нечётная длина)".to_string());
     }
     let units: Vec<u16> = payload
-        .chunks_exact(2)
-        .map(|chunk| from_bytes([chunk[0], chunk[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|chunk| from_bytes(*chunk))
         .collect();
     String::from_utf16(&units)
         .map_err(|_| "hosts: повреждённая кодировка UTF-16 (некорректная пара)".to_string())
@@ -152,6 +154,52 @@ fn is_applied_in_bytes(raw: &[u8]) -> bool {
         && crate::dns::core_namespaces()
             .iter()
             .any(|ns| existing.contains(ns))
+}
+
+/// Returns gate domain names pinned in the system `hosts` file outside
+/// OpenAntigravity's own fenced block (e.g. left behind by another tool).
+pub fn foreign_pins() -> Vec<String> {
+    let Ok(raw) = fs::read(hosts_path()) else {
+        return Vec::new();
+    };
+    foreign_pins_in_bytes(&raw)
+}
+
+pub(crate) fn foreign_pins_in_bytes(raw: &[u8]) -> Vec<String> {
+    let Some(text) = hosts_text_for_check(raw) else {
+        return Vec::new();
+    };
+    let watched: std::collections::BTreeSet<String> = crate::dns::core_namespaces()
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let mut found = Vec::new();
+    let mut inside_ours = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with(BEGIN) || trimmed.starts_with(LEGACY_BEGIN) {
+            inside_ours = true;
+            continue;
+        }
+        if inside_ours {
+            if trimmed.starts_with(END) || trimmed.starts_with(LEGACY_END) {
+                inside_ours = false;
+            }
+            continue;
+        }
+        let code = line.split('#').next().unwrap_or_default();
+        let mut fields = code.split_whitespace();
+        if fields.next().is_none() {
+            continue;
+        }
+        for host in fields {
+            let low = host.trim_end_matches('.').to_ascii_lowercase();
+            if watched.contains(&low) && !found.contains(&low) {
+                found.push(low);
+            }
+        }
+    }
+    found
 }
 
 pub fn flush_cache() -> bool {
@@ -296,9 +344,7 @@ pub(crate) fn write_hosts_bytes(path: &Path, content: &[u8]) -> std::io::Result<
         }
     })();
 
-    if write_res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    } else if tmp.exists() {
+    if write_res.is_err() || tmp.exists() {
         let _ = fs::remove_file(&tmp);
     }
     write_res
@@ -453,6 +499,21 @@ mod tests {
         assert!(is_applied_in_bytes(&be_updated));
         let be_reverted = update_hosts_bytes(&be_updated, None).expect("utf16be revert");
         assert_eq!(be_reverted, be_raw);
+    }
+
+    #[test]
+    fn detects_foreign_pins_only_outside_our_fence() {
+        let content = concat!(
+            "# comment cloudcode-pa.googleapis.com\n",
+            "127.0.0.1 localhost\n",
+            "# OPEN_ANTIGRAVITY_HOSTS_BEGIN\n",
+            "1.2.3.4 cloudcode-pa.googleapis.com\n",
+            "# OPEN_ANTIGRAVITY_HOSTS_END\n",
+            "5.6.7.8 daily-cloudcode-pa.googleapis.com.\n",
+            "9.9.9.9 example.com\n",
+        );
+        let pins = foreign_pins_in_bytes(content.as_bytes());
+        assert_eq!(pins, vec!["daily-cloudcode-pa.googleapis.com"]);
     }
 
     #[test]

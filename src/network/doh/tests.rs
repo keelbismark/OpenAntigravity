@@ -236,7 +236,9 @@
         )
     }
 
-    fn run(script: Vec<u8>) -> (Result<Vec<u8>, String>, Vec<u8>) {
+    type ScriptOutcome = (Result<Vec<u8>, String>, Vec<u8>);
+
+    fn run(script: Vec<u8>) -> ScriptOutcome {
         let mut s = scripted(script);
         let out = read_stream(&mut s, &mut Vec::new(), 1)
             .map(|a| a.body)

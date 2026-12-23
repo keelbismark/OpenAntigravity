@@ -239,7 +239,6 @@ use super::verdict::*;
 
     static ENDPOINTS_TESTS: Mutex<()> = Mutex::new(());
 
-    #[must_use]
     fn clear_endpoints() -> std::sync::MutexGuard<'static, ()> {
         let guard = ENDPOINTS_TESTS
             .lock()
