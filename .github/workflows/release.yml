@@ -95,7 +95,6 @@ jobs:
             "OpenAntigravity_windows_v${VERSION}_portable.zip" \
             "OpenAntigravity_linux_v${VERSION}.tar.gz" \
             "OpenAntigravity-x86_64.AppImage" \
-            "OpenAntigravity_macos_v${VERSION}.tar.gz" \
             "version.json" \
             "SHA256SUMS.txt"; do
             printf '%s\n' "$ASSETS" | grep -qx "$f" || MISSING=1
@@ -253,53 +252,9 @@ jobs:
             release/OpenAntigravity_windows_v*_setup.exe
             release/OpenAntigravity_windows_v*_portable.zip
 
-  build-macos:
-    name: Build macOS Archive
-    needs: check-release
-    if: needs.check-release.outputs.exists != 'true'
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Extract version
-        id: ver
-        run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            V="${{ github.event.inputs.version }}"
-          elif [[ "${{ github.ref }}" =~ ^refs/tags/v ]]; then
-            V="${GITHUB_REF#refs/tags/v}"
-          elif [ -f VERSION ]; then
-            V="$(tr -d '\r\n' < VERSION)"
-          else
-            exit 1
-          fi
-          echo "VERSION=$V" >> "$GITHUB_OUTPUT"
-
-      - name: Build release binary
-        env:
-          OAG_UPDATE_URL: "https://keelbismark.github.io/OpenAntigravity/version.json"
-        run: cargo build --release --locked
-
-      - name: Package macOS tar.gz
-        env:
-          VERSION: ${{ steps.ver.outputs.VERSION }}
-        run: |
-          mkdir -p release
-          tar -czf "release/OpenAntigravity_macos_v${VERSION}.tar.gz" -C target/release open_antigravity
-
-      - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-dist
-          path: release/OpenAntigravity_macos_v*.tar.gz
-
   publish-release:
     name: Publish GitHub Release
-    needs: [check-release, build-linux, build-windows, build-macos]
+    needs: [check-release, build-linux, build-windows]
     if: needs.check-release.outputs.exists != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -347,8 +302,7 @@ jobs:
             "OpenAntigravity_windows_v${VERSION}_setup.exe" \
             "OpenAntigravity_windows_v${VERSION}_portable.zip" \
             "OpenAntigravity-x86_64.AppImage" \
-            "OpenAntigravity_linux_v${VERSION}.tar.gz" \
-            "OpenAntigravity_macos_v${VERSION}.tar.gz"; do
+            "OpenAntigravity_linux_v${VERSION}.tar.gz"; do
             if [ ! -s "$file" ]; then
               echo "Missing or empty release artifact: $file" >&2
               exit 1
@@ -357,14 +311,12 @@ jobs:
           sha256sum OpenAntigravity_windows_v${VERSION}_setup.exe \
                     OpenAntigravity_windows_v${VERSION}_portable.zip \
                     OpenAntigravity-x86_64.AppImage \
-                    OpenAntigravity_linux_v${VERSION}.tar.gz \
-                    OpenAntigravity_macos_v${VERSION}.tar.gz > SHA256SUMS.txt
+                    OpenAntigravity_linux_v${VERSION}.tar.gz > SHA256SUMS.txt
 
           SHA_WIN_PORT=$(sha256sum OpenAntigravity_windows_v${VERSION}_portable.zip 2>/dev/null | awk '{print $1}' || echo "")
           SHA_WIN_SETUP=$(sha256sum OpenAntigravity_windows_v${VERSION}_setup.exe 2>/dev/null | awk '{print $1}' || echo "")
           SHA_LINUX=$(sha256sum OpenAntigravity_linux_v${VERSION}.tar.gz 2>/dev/null | awk '{print $1}' || echo "")
           SHA_APPIMAGE=$(sha256sum OpenAntigravity-x86_64.AppImage 2>/dev/null | awk '{print $1}' || echo "")
-          SHA_MACOS=$(sha256sum OpenAntigravity_macos_v${VERSION}.tar.gz 2>/dev/null | awk '{print $1}' || echo "")
 
           cat > version.json <<ENDJSON
           {
@@ -376,12 +328,10 @@ jobs:
             "url_windows_portable": "${DL_URL}/OpenAntigravity_windows_v${VERSION}_portable.zip",
             "url_linux": "${DL_URL}/OpenAntigravity_linux_v${VERSION}.tar.gz",
             "url_appimage": "${DL_URL}/OpenAntigravity-x86_64.AppImage",
-            "url_macos": "${DL_URL}/OpenAntigravity_macos_v${VERSION}.tar.gz",
             "sha256_windows": "${SHA_WIN_PORT}",
             "sha256_windows_setup": "${SHA_WIN_SETUP}",
             "sha256_linux": "${SHA_LINUX}",
-            "sha256_appimage": "${SHA_APPIMAGE}",
-            "sha256_macos": "${SHA_MACOS}"
+            "sha256_appimage": "${SHA_APPIMAGE}"
           }
           ENDJSON
 
@@ -445,7 +395,6 @@ jobs:
             dist_release/OpenAntigravity_windows_v${{ steps.ver.outputs.VERSION }}_portable.zip
             dist_release/OpenAntigravity-x86_64.AppImage
             dist_release/OpenAntigravity_linux_v${{ steps.ver.outputs.VERSION }}.tar.gz
-            dist_release/OpenAntigravity_macos_v${{ steps.ver.outputs.VERSION }}.tar.gz
             dist_release/version.json
             dist_release/SHA256SUMS.txt
 
